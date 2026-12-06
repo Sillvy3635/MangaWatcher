@@ -69,6 +69,10 @@ Route ของหน้าเว็บใช้ `?view=queue` เป็นต�
 3. ที่ repository โค้ดไป **Actions → Update manga metadata → Run workflow** เพื่อทดสอบ Worker Workflow `manga-update.yml` รันตามเวลา `17 * * * *` (ทุกชั่วโมงโดยประมาณ) และ manual ได้ รอบ `#44664817174` ตรวจครบ 15 แหล่งโดยไม่มี error แต่ 13 แหล่ง Thunder/QiManga ยังไม่พบเรื่องในช่วง RSS ล่าสุด สถานะ `รอตอนใหม่ใน RSS` ไม่ใช่การยืนยันเลขตอนสด การเพิ่มแหล่งใหม่ต้องตรวจสิทธิ์และยืนยันการจับคู่เรื่องก่อน; ไม่มีรายการต้นทางจริงในโค้ดสาธารณะ
 4. ตรวจ `MangaWatcher-Data/mangawatcher.json` และ commit history เฉพาะใน private repo ถ้าไม่มี source ที่ถึงรอบตรวจ Worker จะไม่เขียน commit ใหม่ หากตรวจแล้วมีการเปลี่ยนแปลงสถานะ/เวลา/ตอน จะเขียนเป็น batch commit พร้อม SHA conflict check
 
+### ทดลองอ่าน Suwayomi Extension
+
+การทดลองอ่าน Extension ผ่าน Suwayomi แยกจาก Worker และ Discord ใช้ workflow แบบกดรันพร้อม GitHub Actions Secrets ของ Suwayomi ตาม [docs/SUWAYOMI_PROBE.md](docs/SUWAYOMI_PROBE.md) ยังไม่ได้ยืนยันการเชื่อมต่อจริงหรือเปิดตรวจ Asura อัตโนมัติ
+
 ### ตั้งค่าการแจ้งเตือน Discord
 
 1. ใน Discord Server ที่คุณดูแล ไป **Server Settings → Integrations → Webhooks → Create Webhook** เลือกช่องข้อความสำหรับ MangaWatcher แล้วคัดลอก Webhook URL เก็บไว้ส่วนตัว ([คู่มือ Discord](https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks))

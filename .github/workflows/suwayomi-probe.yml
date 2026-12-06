@@ -1,0 +1,39 @@
+name: Inspect Suwayomi extension metadata
+on:
+  workflow_dispatch:
+    inputs:
+      extension_package:
+        description: Suwayomi extension package
+        required: true
+        type: string
+      manga_id:
+        description: Optional Suwayomi manga ID to inspect stored chapter metadata
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mangawatcher-suwayomi-probe
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Run probe tests
+        run: python -m unittest discover -s tests -p test_suwayomi_probe.py -v
+      - name: Inspect Suwayomi metadata
+        env:
+          MW_SUWAYOMI_ORIGIN: ${{ secrets.MW_SUWAYOMI_ORIGIN }}
+          MW_SUWAYOMI_USERNAME: ${{ secrets.MW_SUWAYOMI_USERNAME }}
+          MW_SUWAYOMI_PASSWORD: ${{ secrets.MW_SUWAYOMI_PASSWORD }}
+          MW_SUWAYOMI_PACKAGE: ${{ inputs.extension_package }}
+          MW_SUWAYOMI_MANGA_ID: ${{ inputs.manga_id }}
+        run: python suwayomi_probe.py --summary

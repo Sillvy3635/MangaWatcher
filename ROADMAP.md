@@ -1,6 +1,6 @@
 # MangaWatcher — ROADMAP
 
-อัปเดต 22 พฤศจิกายน 2026 เป้าหมายคือระบบ private-first ค่าใช้จ่ายเป้าหมาย 0 บาท/เดือนภายใต้โควตาฟรีที่ตรวจใหม่ก่อนเปิดใช้ ไม่รับประกันว่าบริการจะฟรีตลอด
+อัปเดต 6 ธันวาคม 2026 เป้าหมายคือระบบ private-first ค่าใช้จ่ายเป้าหมาย 0 บาท/เดือนภายใต้โควตาฟรีที่ตรวจใหม่ก่อนเปิดใช้ ไม่รับประกันว่าบริการจะฟรีตลอด
 
 ## Phase 0 — Local MVP เดิม (เสร็จ)
 
@@ -46,6 +46,7 @@
 - 20 พฤศจิกายน 2026: เจ้าของแก้ Secret แล้ว ทดสอบ Discord live ผ่าน [GitHub Actions run #44668209908](https://github.com/Sillvy3635/MangaWatcher/actions/runs/44668209908) โดย Worker รายงาน `discord_test: sent` และ Discord ตอบกลับพร้อม message ID (`checked: 0`, `new: 0`); ยังไม่พบตอนใหม่จริงให้ตรวจการแจ้งเตือน release
 - 20 พฤศจิกายน 2026: ลงทะเบียน O Translations (`https://otl.moe`) เป็นเว็บไซต์ ENG ใน private `website_registry` เท่านั้น ไม่เพิ่มเรื่องหรือตอนและไม่เปิดตรวจอัตโนมัติ `/feed/` และ `/rss.xml` ตอบ 404, `robots.txt` ปิด `/api/`, ข้อกำหนดห้าม scrape ผลงานโดยไม่ได้รับอนุญาต รอช่องทางหรือสิทธิ์จากเว็บก่อนทำ Adapter
 - ยังเหลือ: สังเกตการแจ้งเตือนตอนใหม่จริง, Telegram, Push, และการลดช่องว่าง duplicate กรณี Worker หยุดกลางขั้นตอนยืนยัน
+- 6 ธันวาคม 2026 (#005): เพิ่ม `suwayomi_probe.py` และ workflow แบบกดรันเพื่ออ่าน Extension/แหล่งภายในและจำนวนตอนที่ Suwayomi เก็บไว้ผ่าน GraphQL `query` เท่านั้น ยืนยัน Manga ID ว่าอยู่ในแหล่งของ Extension นั้น, ป้องกัน SSRF/redirect, ใช้ HTTPS Basic Auth จาก Actions Secrets, log เฉพาะสถานะและจำนวน ไม่เชื่อม Worker/Discord หรือเปิดตรวจ Asura เทสต์ mock ผ่าน; ยังไม่มี Suwayomi URL/credentials สำหรับทดสอบสด ดู [docs/SUWAYOMI_PROBE.md](docs/SUWAYOMI_PROBE.md)
 
 ## Phase 3 — ประสบการณ์ผู้ใช้และข้อมูลขั้นสูง (ทำบางส่วน)
 

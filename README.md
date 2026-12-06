@@ -35,12 +35,19 @@ MangaWatcher รวม metadata ตอนใหม่ของ Manga, Manhwa แ
 - RSS/Atom: ใช้ feed ที่เผยแพร่และอนุญาต รายการต้องมีชื่อเรื่องหรือ alias กับเลขตอนหลัง `Chapter`, `Ch`, `ตอน` หรือ `第` รูปแบบอื่นต้องมี adapter เฉพาะ
 - Thunder/QiManga RSS: ใช้ URL หน้าเรื่อง `https://en-thunderscans.com/comics/<slug>` หรือ `https://qimanga.com/series/<slug>` พร้อมภาษา ENG ตัว `site_feed` เรียกฟีดสาธารณะของเว็บและรับเฉพาะชื่อเรื่อง/ลิงก์ตอนที่ตรงกัน Thunder อ่านสูงสุด 6 หน้าฟีดต่อรอบ; ถ้าเรื่องยังไม่อยู่ในช่วงฟีด จะแสดง “รอตอนใหม่ใน RSS” ไม่ได้ยืนยันเลขตอนล่าสุด ณ เวลานั้น
 - Manual: เพิ่ม URL ตอนเอง ไม่มีการดึงเว็บไซต์อัตโนมัติ
+- Suwayomi (ทดลอง): ใช้ workflow **Inspect Suwayomi extension metadata** เพื่ออ่านสถานะ Extension และรายการแหล่งผ่าน GraphQL API ของ Suwayomi หากระบุ Manga ID จะอ่านจำนวนตอนที่ Suwayomi บันทึกไว้แล้ว การตรวจนี้ใช้คำสั่งอ่านข้อมูลเท่านั้นและแยกจากรอบแจ้งเตือน ดูการตั้งค่า Secrets และข้อจำกัดใน [docs/SUWAYOMI_PROBE.md](docs/SUWAYOMI_PROBE.md)
 - scheduler local ทำงานขณะเปิดโปรแกรม ตรวจแหล่งทีละรายการ หากผิดพลาดจะหน่วงรอบอัตโนมัติแบบ exponential backoff สูงสุด 1,440 นาที; ไม่รับประกันเวลาตรวจแน่นอน
 - Asura ไม่มี RSS ที่ยืนยันได้ และข้อกำหนดห้าม scrape โดยไม่ได้รับอนุญาต จึงยังไม่มี Adapter อัตโนมัติของเว็บนี้ ไม่หลบ paywall, CAPTCHA หรือ access control
 - หน้า “ค้นหาเรื่องใหม่”, “การแจ้งเตือน” และสถานะ Actions แสดงข้อจำกัดตามจริง Discord มีคิวแจ้งเตือนใน Worker สำหรับตอนใหม่ของเรื่องที่ติดตามหลังบันทึก private JSON สำเร็จ ใช้ `MW_DISCORD_WEBHOOK_URL` ใน GitHub Actions Secret และทดสอบส่งข้อความจริงสำเร็จแล้ว; ยังไม่พบตอนใหม่จริงหลังเปิดระบบ Telegram, Push, IndexedDB sync และ offline data cache ยังไม่มี
 - Python local server ผูก `127.0.0.1` เท่านั้นและ **ไม่มี auth** ห้ามเปิดสู่ LAN/Internet ตรง ๆ; รายละเอียดเป้าหมาย cloud และข้อจำกัด GitHub Pages อยู่ใน [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) Supabase ไม่ใช่ข้อกำหนดหลัก
 - วิธีเปิดเว็บแบบ private ตั้งแต่ต้นจนจบอยู่ใน [DEPLOYMENT.md](DEPLOYMENT.md) Pages แสดง UI, Netlify ให้ API, private repo เก็บ JSON, Worker ตรวจ MangaDex และฟีด Thunder/QiManga ทุกชั่วโมงโดยประมาณ ปุ่มตรวจทันทีใน UI cloud ยังปิดอยู่
 - `npm audit` ยังรายงาน advisory ระดับ high ใน Vite/picomatch toolchain ที่ใช้ build/dev (ยังไม่มี picomatch รุ่นแก้ใน registry ณ วันที่ตรวจ) เปิด Vite dev server เฉพาะ loopback และตรวจอัปเดต dependency ก่อนเปิด cloud
+
+## ทดลองอ่าน Extension จากคลาวด์
+
+ตั้งค่า Actions Secrets ชื่อ `MW_SUWAYOMI_ORIGIN`, `MW_SUWAYOMI_USERNAME` และ `MW_SUWAYOMI_PASSWORD` โดยใช้ Suwayomi ที่ GitHub Actions เข้าถึงได้ผ่าน HTTPS พอร์ต 443 และเปิด Basic Auth จากนั้นกด Run workflow และระบุ package ของ Extension ที่ต้องการตรวจ ผลใน Actions แสดงสถานะติดตั้ง จำนวนแหล่ง และจำนวนตอนที่บันทึกไว้เมื่อส่ง Manga ID
+
+เรียกจากเครื่องพัฒนาด้วย `python suwayomi_probe.py --package <package>` หรือเพิ่ม `--manga-id <id>` ได้เมื่อกำหนด `MW_SUWAYOMI_ORIGIN`, `MW_SUWAYOMI_USERNAME`, `MW_SUWAYOMI_PASSWORD` ใน environment ของเครื่องโดยไม่บันทึกลงไฟล์หรือ shell history รายการว่างอาจหมายถึง Suwayomi ยังไม่มี metadata ตอนที่เก็บไว้
 
 ## ข้อมูลเดิมและการย้อนกลับ
 

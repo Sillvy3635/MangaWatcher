@@ -1,0 +1,17 @@
+.github/workflows/manga-update.yml
+AGENTS.md
+README.md
+ROADMAP.md
+cloud/cloud.test.mjs
+cloud/model.mjs
+cloud_worker.py
+docs/MW-RESUME-01-REPORT.md
+docs/MW-RESUME-01.md
+frontend/scripts/smoke-resume.mjs
+frontend/src/App.tsx
+frontend/src/types.ts
+netlify/functions/api.mjs
+notifier_bridge.py
+server.py
+tests/test_notifier_bridge.py
+web/app.js

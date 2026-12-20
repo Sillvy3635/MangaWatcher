@@ -67,3 +67,7 @@ npm run lint
 ```
 
 ตรวจ HTTP แบบ local ได้ด้วย `python server.py --no-browser --no-scheduler` แล้วเปิด `/api/state` หรือ `/api/export` เทสต์อัตโนมัติ mock เครือข่าย; รอบ GitHub Actions วันที่ 20 พฤศจิกายน 2026 ยืนยันการอ่าน RSS Thunder/QiManga จริงแต่ยังไม่พบรายการของเรื่องส่วนตัวในช่วงฟีดล่าสุด อุปกรณ์ Android/iPhone จริงและการติดตั้ง PWA/offline ยังไม่ได้ยืนยัน PWA เก็บเฉพาะไฟล์หน้าเว็บ ไม่เก็บข้อมูลมังงะ/API ส่วนตัว
+
+## MW-RESUME-01 — Notifier Bridge (staging)
+
+เพิ่มการซิงก์ metadata แบบอ่านอย่างเดียวจาก Manga Notifier และเพิ่มมังงะจาก URL ผ่านหน้า Cloud โดยไม่เปลี่ยนระบบเดิมหรือเปิดตรวจเว็บเพิ่มโดยอัตโนมัติ ดูขั้นตอนและข้อจำกัดที่ [docs/MW-RESUME-01.md](docs/MW-RESUME-01.md) ต้องตั้ง Secret และอนุมัติ deploy แยกก่อนใช้งานจริง.

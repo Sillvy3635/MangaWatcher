@@ -15,7 +15,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleHelp,
-  CloudOff,
   Database,
   Download,
   ExternalLink,
@@ -408,7 +407,7 @@ function App() {
   const [language, setLanguage] = useState<Language>("ALL");
   const [collapsed, setCollapsed] = useStored("mw.sidebar.collapsed", false);
   const [mobileNav, setMobileNav] = useState(false);
-  const [form, setForm] = useState<"manga" | "source" | "website" | "release" | null>(null);
+  const [form, setForm] = useState<"quick-add" | "manga" | "source" | "website" | "release" | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [mangaId, setMangaId] = useState<number | null>(null);
   const load = useCallback(async () => {
@@ -442,7 +441,7 @@ function App() {
     void mutate(path, payload).catch((e) => setNotice((e as Error).message));
   };
   const open = (
-    kind: "manga" | "source" | "website" | "release",
+    kind: "quick-add" | "manga" | "source" | "website" | "release",
     id?: number,
     parent?: number,
   ) => {
@@ -792,7 +791,7 @@ function App() {
       width: 145,
       value: (s) => s.next_due || "",
       cell: (s) =>
-        s.enabled && s.kind !== "manual"
+        s.enabled && s.kind !== "manual" && (cloudMode || s.kind !== "notifier")
           ? s.next_due
             ? thaiDate(s.next_due)
             : "ยังไม่ตรวจ"
@@ -809,7 +808,7 @@ function App() {
             size="icon-sm"
             variant="outline"
             aria-label={`ตรวจ ${s.name}`}
-            disabled={cloudMode || !s.enabled || s.kind === "manual" || data.busy}
+            disabled={cloudMode || !s.enabled || s.kind === "manual" || s.kind === "notifier" || data.busy}
             onClick={() => void refresh(s.id)}
           >
             <RefreshCw size={14} />
@@ -851,10 +850,13 @@ function App() {
     (r) => language === "ALL" || r.lang === language,
   );
   const headingActions =
-    page === "library" || page === "watchlist" ? (
-      <Button onClick={() => open("manga")}>
-        <Plus size={15} /> เพิ่มเรื่อง
-      </Button>
+    cloudMode && page === "dashboard" ? (
+      <Button onClick={() => open("quick-add")}><Plus size={15} /> เพิ่มจากลิงก์</Button>
+    ) : page === "library" || page === "watchlist" ? (
+      <div className="row-actions">
+        {cloudMode && <Button onClick={() => open("quick-add")}><Plus size={15} /> เพิ่มจากลิงก์</Button>}
+        <Button variant={cloudMode ? "outline" : "default"} onClick={() => open("manga")}><Plus size={15} /> เพิ่มเรื่องเอง</Button>
+      </div>
     ) : page === "sources" ? (
       <div className="row-actions">
         <Button onClick={() => open("website")}><Plus size={15} /> เพิ่มเว็บไซต์</Button>
@@ -1048,9 +1050,9 @@ function App() {
             <Badge className="badge-muted">
               <GitBranch size={13} /> {cloudMode && connected ? "GitHub เชื่อมต่อ" : "GitHub ยังไม่เชื่อม"}
             </Badge>
-            <Badge className="badge-muted">
-              <CloudOff size={13} /> Actions ยังไม่เชื่อม
-            </Badge>
+            {cloudMode && <Badge className="badge-muted">
+              <Activity size={13} /> ล่าสุดที่บันทึก: {thaiDate(data.sources.map(s => s.checked || "").sort().at(-1))}
+            </Badge>}
             {cloudMode && connected && <Button variant="outline" size="sm" onClick={() => {
               void api("logout", {}).catch(() => {}).finally(() => { clearSession(); window.location.reload(); });
             }}><LogOut size={14} /> ออกจากระบบ</Button>}
@@ -1271,6 +1273,7 @@ function App() {
                   <span>RSS / Atom</span>
                   <span>เพิ่มตอนเอง</span>
                   <span>Thunder / QiManga: ใช้ RSS สาธารณะผูก URL รายเรื่อง</span>
+                  {cloudMode && <span>Notifier Bridge: อ่านสถานะของรายการเดิม ไม่ดึงเว็บและไม่ส่ง Discord ซ้ำ</span>}
                   <span>Asura: รอสิทธิ์หรือฟีดที่เว็บอนุญาต</span>
                 </div>,
               )}
@@ -1383,8 +1386,7 @@ function App() {
                     <option value="tracked">เฉพาะเรื่องที่ติดตาม</option>
                   </select>
                   <p>
-                    ปุ่มตรวจรายแหล่งยังใช้งานได้เสมอ และ scheduler local
-                    ทำงานขณะเปิดโปรแกรม
+                    {cloudMode ? "ตรวจตามรอบ GitHub Actions; เวลาล่าสุดในหน้าเว็บมาจากข้อมูลที่ Worker บันทึก ไม่ใช่สถานะ Actions แบบสด" : "Scheduler local ทำงานขณะเปิดโปรแกรม; Notifier Bridge ใช้เฉพาะ Cloud"}
                   </p>
                 </div>,
               )}
@@ -1395,7 +1397,7 @@ function App() {
                     <ShieldCheck size={16} /> Local API ผูก 127.0.0.1 เท่านั้น
                   </span>
                   <span>ไม่ใส่ token ใน frontend</span>
-                  <span>ยังไม่มี OAuth หรือ cloud backend</span>
+                  <span>{cloudMode ? "GitHub OAuth จำกัดเฉพาะเจ้าของ" : "Local API ไม่เปิดสู่อินเทอร์เน็ต"}</span>
                 </div>,
               )}
             </>
@@ -1427,7 +1429,7 @@ function EditorModal({
   onClose,
   onSubmit,
 }: {
-  kind: "manga" | "source" | "website" | "release";
+  kind: "quick-add" | "manga" | "source" | "website" | "release";
   editingId: number | null;
   mangaId: number | null;
   data: AppState;
@@ -1439,6 +1441,16 @@ function EditorModal({
   const website = data.websites.find((site) => site.id === editingId);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
+  const [quickUrl, setQuickUrl] = useState("");
+  const [quickTitle, setQuickTitle] = useState("");
+  const suggestTitle = (value: string) => {
+    try {
+      const p = new URL(value);
+      const parts = p.pathname.split("/").filter(Boolean);
+      const tail = p.hostname.endsWith("mangadex.org") ? parts[2] : parts.at(-1);
+      return tail && /^[a-zA-Z][a-zA-Z0-9-]+$/.test(tail) && !/^[0-9a-f-]{36}$/.test(tail) ? tail.replace(/-/g, " ") : "";
+    } catch { return ""; }
+  };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setWorking(true);
@@ -1447,6 +1459,7 @@ function EditorModal({
       new FormData(event.currentTarget),
     ) as Record<string, string>;
     try {
+      if (kind === "quick-add") await onSubmit("quick-add", { url: quickUrl, title: quickTitle });
       if (kind === "manga")
         await onSubmit("manga", {
           ...fields,
@@ -1477,7 +1490,7 @@ function EditorModal({
       <form className="editor-modal" onSubmit={(event) => void submit(event)}>
         <div className="modal-header">
           <h2>
-            {kind === "manga"
+            {kind === "quick-add" ? "เพิ่มมังงะจากลิงก์" : kind === "manga"
               ? editingId
                 ? "แก้ไขมังงะ"
                 : "เพิ่มมังงะ"
@@ -1500,6 +1513,13 @@ function EditorModal({
           </Button>
         </div>
         <div className="modal-body">
+          {kind === "quick-add" && (
+            <>
+              <label>URL หน้าเรื่อง <Input autoFocus type="url" required value={quickUrl} placeholder="https://..." onChange={e => setQuickUrl(e.target.value)} onBlur={() => { if (!quickTitle) setQuickTitle(suggestTitle(quickUrl)); }} /></label>
+              <label>ยืนยันชื่อเรื่อง <Input value={quickTitle} required onChange={e => setQuickTitle(e.target.value)} placeholder="ชื่อเรื่องตามเว็บไซต์" /></label>
+              <p className="form-help">ชื่อที่แนะนำจาก URL ยังไม่ได้ยืนยันกับเว็บไซต์ · MangaDex, Thunder และ QiManga จะเลือกวิธีตรวจให้อัตโนมัติ (ภาษา ENG) · เว็บอื่นจะบันทึกแบบไม่เปิดตรวจอัตโนมัติ · ถ้ามี URL เดิม จะเก็บแหล่งและประวัติเดิมไว้</p>
+            </>
+          )}
           {kind === "manga" && (
             <>
               <label>
@@ -1559,6 +1579,7 @@ function EditorModal({
                   <option value="site_feed">Thunder / QiManga RSS</option>
                   <option value="mangadex">MangaDex API</option>
                   <option value="manual">เพิ่มตอนเอง</option>
+                  {(cloudMode || source?.kind === "notifier") && <option value="notifier">Notifier Bridge (ซิงก์รายการเดิม)</option>}
                 </select>
               </label>
               <label>
@@ -1605,7 +1626,7 @@ function EditorModal({
                 เปิดใช้งาน
               </label>
               <p className="form-help">
-                ALL ใช้กับ MangaDex เท่านั้น ใช้ API หรือ RSS ที่ได้รับอนุญาต
+                ALL ใช้กับ MangaDex เท่านั้น · Notifier Bridge ใช้ URL ที่ติดตามอยู่ใน Manga Notifier แล้ว (Thunder, QiManga, Vortex: ENG; Kakao: RAW), ต้องตั้ง Secret ก่อน และไม่ส่ง Discord ซ้ำ · ไม่เพิ่มรายการให้ Notifier อัตโนมัติ
               </p>
             </>
           )}

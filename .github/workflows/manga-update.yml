@@ -34,6 +34,10 @@ jobs:
           MW_DATA_REPO: MangaWatcher-Data
           MW_DATA_PATH: mangawatcher.json
           MW_DATA_BRANCH: main
+          MW_NOTIFIER_OWNER: Sillvy3635
+          MW_NOTIFIER_REPO: manga-notifier
+          MW_NOTIFIER_BRANCH: main
+          MW_NOTIFIER_TOKEN: ${{ secrets.MW_NOTIFIER_TOKEN }}
           MW_DATA_TOKEN: ${{ secrets.MW_DATA_TOKEN }}
           MW_DISCORD_WEBHOOK_URL: ${{ secrets.MW_DISCORD_WEBHOOK_URL }}
           MW_DISCORD_TEST: ${{ inputs.test_discord }}

@@ -227,7 +227,7 @@ def refresh(sid=None, due=False, mode=None):
         with db() as c:
             mode=mode or refresh_mode(c)
             if mode not in ('all','tracked'): raise ValueError('โหมดตรวจสอบไม่ถูกต้อง')
-            sources=rows(c,'''SELECT s.*,m.title manga_title,m.aliases,m.tracked FROM sources s JOIN manga m ON m.id=s.manga_id WHERE s.enabled=1 AND s.kind!='manual' '''+('AND s.id=?' if sid else 'AND (?=\'all\' OR m.tracked=1)'),(sid,) if sid else (mode,))
+            sources=rows(c,'''SELECT s.*,m.title manga_title,m.aliases,m.tracked FROM sources s JOIN manga m ON m.id=s.manga_id WHERE s.enabled=1 AND s.kind IN ('mangadex','rss','site_feed') '''+('AND s.id=?' if sid else 'AND (?=\'all\' OR m.tracked=1)'),(sid,) if sid else (mode,))
         site_cache={}
         for s in sources:
             if due and s['checked']:
@@ -344,10 +344,13 @@ def mutate(path,p):
             else: c.execute('INSERT INTO manga(title,aliases,translated,tracked) VALUES(?,?,?,?)',values)
         elif path=='/api/source':
             kind=required(p,'kind'); lang=required(p,'lang'); url=required(p,'url')
-            if kind not in ('manual','rss','mangadex','site_feed') or lang not in ('RAW','ENG','TH','ALL') or (lang=='ALL' and kind!='mangadex'): raise ValueError('ชนิดหรือภาษาไม่ถูกต้อง')
+            if kind not in ('manual','rss','mangadex','site_feed','notifier') or lang not in ('RAW','ENG','TH','ALL') or (lang=='ALL' and kind!='mangadex'): raise ValueError('ชนิดหรือภาษาไม่ถูกต้อง')
             if urlparse(url).scheme not in ('http','https') or not urlparse(url).hostname: raise ValueError('URL ไม่ถูกต้อง')
             if kind=='mangadex': dex_id(url)
             if kind=='site_feed': series_feed({'url':url,'lang':lang})
+            if kind=='notifier':
+                from notifier_bridge import series_identity
+                if series_identity(url)[3]!=lang: raise ValueError('URL หรือภาษา Notifier Bridge ไม่ถูกต้อง')
             values=(int(p['manga_id']),required(p,'name'),url,kind,lang,max(30,min(1440,int(p.get('interval',60)))),int(bool(p.get('enabled',True))))
             if p.get('id'): c.execute('UPDATE sources SET manga_id=?,name=?,url=?,kind=?,lang=?,interval=?,enabled=?,checked=NULL WHERE id=?',(*values,int(p['id'])))
             else: c.execute('INSERT INTO sources(manga_id,name,url,kind,lang,interval,enabled) VALUES(?,?,?,?,?,?,?)',values)

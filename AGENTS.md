@@ -24,3 +24,7 @@ Build a private-first manga/manhwa/manhua metadata update aggregator for a Thai-
 - Keep chapter releases separate per source/language; normalize decimal chapters, support specials/parts/seasons, don't silently merge ambiguous matches. Preserve timestamps and source provenance.
 - Test with `python -m unittest discover -s tests -v`, `node --check web/app.js`, `node --test cloud/cloud.test.mjs`, `npm run build`, and `npm run lint` in `frontend/`. Add deterministic tests for each adapter and regression. Mock external network calls in automated tests; explicitly report what was not verified live. Report commands and results, changes and blockers.
 - Do not deploy, create paid resources or publish a repository without owner approval. The owner's current request explicitly authorizes production deployment of the named repositories, but does not authorize inventing credentials or creating paid resources. Keep setup instructions in Thai and update README and ROADMAP as work changes.
+
+## MW-RESUME-01 staging rules
+- Notifier Bridge reads the owner's private Notifier JSON at one commit using a separate read-only Actions secret; no source requests, no mutation to Notifier, no Discord from bridged sources. Asura remains disabled. Never automatically rebind a title-only candidate; show it for owner review. Keep local source checks limited to native adapters.
+- Cloud quick-add creates manga and source atomically, enables only native authorized metadata adapters; unsupported sources stay manual/disabled. It never changes Notifier config.

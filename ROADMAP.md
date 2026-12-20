@@ -58,3 +58,10 @@
 ## เกณฑ์ก่อนเผยแพร่
 
 ต้องมี backend auth/authorization, secret separation, SSRF protection, private data isolation, conflict tests และทดสอบ deployment/security ครบก่อนเปิด public หน้า Pages หรือ Functions ห้าม deploy, สร้างทรัพยากรมีค่าใช้จ่าย หรือเผยแพร่ repository โดยไม่ได้รับอนุมัติจากเจ้าของ ผลทดสอบ live ต้องแยกจาก fixture เสมอ
+
+## MW-RESUME-01 — Tracking Engine Integration (staging)
+
+- เพิ่ม Notifier Bridge แบบ read-only, ผูกกับ source ID เดิม, ไม่ส่ง Discord ซ้ำจาก Bridge; ยังไม่เปลี่ยน live config หรือแทนที่ Notifier
+- เพิ่มการเพิ่มจาก URL สำหรับ Cloud และเสนอ candidate URL เมื่อพบชื่อที่ตรงกัน แต่ยังไม่ auto-rebind
+- ขั้นถัดไป: ตรวจ production OAuth/Actions และ Discord จริงด้วยแหล่งเดียวหลังเจ้าของอนุมัติ, แล้วพิจารณาเพิ่มแหล่งที่ได้รับอนุญาต/กู้ URL อย่างปลอดภัย
+- ดู [คู่มือและขอบเขต MW-RESUME-01](docs/MW-RESUME-01.md)

@@ -11,9 +11,10 @@ import ssl
 import time
 from urllib.parse import quote, urlencode, urlsplit
 
-from server import dex_id, dex_parse, rss_parse, select_feed_updates
+from server import chapter_key, dex_id, dex_parse, rss_parse, select_feed_updates
 from site_feeds import feed_urls, parse_site_feed
 from discord_notify import deliver_pending, enqueue, post_message, webhook_endpoint
+from notifier_bridge import read_notifier, candidate
 
 MAX_BYTES = 900_000
 USER_AGENT = 'MangaWatcher-cloud/0.1 (personal metadata tracker)'
@@ -169,7 +170,7 @@ def check_source(source, manga, requester):
     raise ValueError('ยังไม่มี adapter สำหรับแหล่งนี้')
 
 
-def process_snapshot(snapshot, requester=request_bytes, current=None, notify_enabled=False):
+def process_snapshot(snapshot, requester=request_bytes, current=None, notify_enabled=False, notifier_loader=None):
     current = current or datetime.now(timezone.utc)
     tables = snapshot['tables']
     manga_by_id = {row['id']: row for row in tables['manga']}
@@ -180,6 +181,8 @@ def process_snapshot(snapshot, requester=request_bytes, current=None, notify_ena
     checked = added = 0
     notify_ids = []
     feed_cache = {}
+    notifier_snapshot = None
+    notifier_error = None
     def cached_request(endpoint):
         if endpoint not in feed_cache:
             feed_cache[endpoint] = requester(endpoint)
@@ -189,9 +192,30 @@ def process_snapshot(snapshot, requester=request_bytes, current=None, notify_ena
         if not manga or not source['enabled'] or source['kind'] == 'manual' or (mode == 'tracked' and not manga['tracked']) or not due(source, tables['logs'], current):
             continue
         try:
-            incoming = check_source(source, manga, cached_request)
             existing = [row for row in tables['releases'] if row['source_id'] == source['id']]
-            incoming, baseline = select_feed_updates(incoming, existing, source['checked'] is None, source['kind'])
+            if source['kind'] == 'notifier':
+                if notifier_snapshot is None and notifier_error is None:
+                    try:
+                        if notifier_loader is None:
+                            raise ValueError('ยังไม่ได้ตั้ง Notifier Bridge')
+                        notifier_snapshot = notifier_loader()
+                    except ValueError as exc:
+                        notifier_error = str(exc)[:300]
+                    except Exception:
+                        notifier_error = 'อ่าน Notifier Bridge ไม่สำเร็จ; ตรวจการเชื่อมต่อและการตั้งค่า'
+                if notifier_error is not None:
+                    raise ValueError(notifier_error)
+                item = candidate(source, manga, *notifier_snapshot)
+                # Imported releases retain IDs, chapter history and translation tasks.
+                # Only a genuinely newer numeric chapter is appended; the old Notifier
+                # remains the sole sender for this mirrored source.
+                incoming = [item] if chapter_key(item['chapter']) > max(
+                    (chapter_key(row['chapter']) for row in existing if row['lang'] == item['lang']),
+                    default=(0, 0)) else []
+                baseline = not existing
+            else:
+                incoming = check_source(source, manga, cached_request)
+                incoming, baseline = select_feed_updates(incoming, existing, source['checked'] is None, source['kind'])
             new = 0
             for item in incoming:
                 if item['lang'] not in ('RAW', 'ENG', 'TH'):
@@ -204,12 +228,12 @@ def process_snapshot(snapshot, requester=request_bytes, current=None, notify_ena
                 if item['lang'] == 'RAW' and manga['tracked']:
                     tables['translation_tasks'].append({'release_id': next_release, 'stage': 'RAW', 'updated': current.isoformat()})
                 known.add(key)
-                if notify_enabled and source['checked'] is not None and not baseline and manga['tracked']:
+                if source['kind'] != 'notifier' and notify_enabled and source['checked'] is not None and not baseline and manga['tracked']:
                     notify_ids.append(next_release)
                 next_release += 1
                 new += 1
             added += 0 if baseline else new
-            source['status'] = 'รอตอนใหม่ใน RSS' if source['kind'] == 'site_feed' and not incoming else 'ปกติ'
+            source['status'] = 'ซิงก์จาก Notifier (ไม่ใช่การตรวจเว็บสด)' if source['kind'] == 'notifier' else 'รอตอนใหม่ใน RSS' if source['kind'] == 'site_feed' and not incoming else 'ปกติ'
             previous = next((row for row in reversed(tables['logs']) if row['source_id'] == source['id']), None)
             if baseline or new or (previous and previous['status'] == 'ผิดพลาด') or (source['kind'] == 'site_feed' and source['checked'] is None and not incoming):
                 message = ('เริ่มติดตามจากตอนล่าสุด %s รายการ; ไม่แจ้งย้อนหลัง' % new if baseline else
@@ -245,7 +269,7 @@ def main():
             if test_discord:
                 raise ValueError('Discord Webhook URL ไม่ถูกต้อง: ใส่ URL อย่างเดียวจาก Server Settings > Integrations > Webhooks') from None
     snapshot, sha = read_store(env)
-    result = process_snapshot(snapshot, notify_enabled=bool(webhook))
+    result = process_snapshot(snapshot, notify_enabled=bool(webhook), notifier_loader=lambda: read_notifier(env, request_bytes))
     if result['checked']:
         write_store(env, snapshot, sha)
     if webhook_valid:

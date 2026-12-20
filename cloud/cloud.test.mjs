@@ -171,3 +171,37 @@ test('Pages OAuth returns app session and CORS allows only configured origin', a
     for (const [key, value] of Object.entries(oldEnv)) value === undefined ? delete process.env[key] : process.env[key] = value
   }
 })
+
+test('quick add detects authorized native adapters, avoids duplicates, leaves unsupported sources manual', () => {
+  const data = snapshot()
+  applyMutation(data, 'quick-add', {url: 'https://en-thunderscans.com/comics/example/', title: 'Example'})
+  assert.equal(data.tables.sources[0].kind, 'site_feed')
+  assert.equal(data.tables.sources[0].enabled, 1)
+  const original = structuredClone(data.tables.sources[0])
+  applyMutation(data, 'quick-add', {url: 'https://www.en-thunderscans.com/comics/example', title: 'Other'})
+  assert.equal(data.tables.manga.length, 1)
+  assert.equal(data.tables.sources.length, 1)
+  assert.deepEqual(data.tables.sources[0], original)
+  applyMutation(data, 'quick-add', {url: 'https://asurascans.com/comics/example', title: 'Example'})
+  assert.equal(data.tables.sources[1].kind, 'manual')
+  assert.equal(data.tables.sources[1].enabled, 0)
+  assert.throws(() => applyMutation(data, 'quick-add', {url: 'http://example.org/', title: 'bad'}))
+  assert.throws(() => applyMutation(data, 'quick-add', {url: 'https://qimanga.com/series/new', title: ''}))
+  assert.equal(data.tables.manga.length, 2)
+})
+
+test('notifier source conversion preserves stable ID and releases; rejects Asura and mismatched language', () => {
+  const data = snapshot()
+  applyMutation(data, 'manga', {title: 'Example', tracked: true})
+  const source = {manga_id: 1, name: 'Kakao', url: 'https://page.kakao.com/content/123/', lang: 'RAW', kind: 'manual', enabled: false}
+  applyMutation(data, 'source', source)
+  applyMutation(data, 'release', {source_id: 1, chapter: '1', url: 'https://page.kakao.com/content/123/viewer/1'})
+  const release = structuredClone(data.tables.releases[0])
+  applyMutation(data, 'source', {...source, id: 1, kind: 'notifier', enabled: true})
+  assert.equal(data.tables.sources[0].id, 1)
+  assert.equal(data.tables.sources[0].kind, 'notifier')
+  assert.deepEqual(data.tables.releases[0], release)
+  assert.throws(() => applyMutation(data, 'source', {...source, id: 1, kind: 'notifier', lang: 'ENG'}))
+  assert.throws(() => applyMutation(data, 'source', {...source, kind: 'notifier', url: 'https://asurascans.com/comics/foo', lang: 'ENG'}))
+  validateSnapshot(data)
+})

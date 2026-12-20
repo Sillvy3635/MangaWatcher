@@ -1,7 +1,7 @@
 const TABLES = ['manga', 'sources', 'releases', 'translation_tasks', 'logs', 'settings']
 const STAGES = new Set(['RAW', 'OCR', 'TRANSLATE', 'PROOFREAD', 'LETTERING', 'PUBLISHER', 'PUBLISHED'])
 const LANGS = new Set(['RAW', 'ENG', 'TH', 'ALL'])
-const KINDS = new Set(['mangadex', 'rss', 'manual', 'site_feed'])
+const KINDS = new Set(['mangadex', 'rss', 'manual', 'site_feed', 'notifier'])
 const date = () => new Date().toISOString()
 const fail = (message, status = 400) => { const error = new Error(message); error.status = status; throw error }
 const text = (value, max = 1000) => typeof value === 'string' ? value.trim().slice(0, max) : ''
@@ -13,6 +13,36 @@ const url = value => {
   try { parsed = new URL(raw) } catch { fail('URL ไม่ถูกต้อง') }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password) fail('ต้องใช้ HTTPS URL')
   return parsed.href
+}
+// Quick add never fetches a user-provided URL. Only known native adapters are enabled.
+const sourceIdentity = value => {
+  const p = new URL(value)
+  const host = p.hostname.replace(/^www\./, '')
+  const path = p.pathname.replace(/\/$/, '')
+  if (host === 'mangadex.org') {
+    const match = /^\/title\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/.*)?$/i.exec(path)
+    if (match) return 'https://mangadex.org/title/' + match[1].toLowerCase()
+  }
+  if (['en-thunderscans.com', 'qimanga.com', 'vortexscans.org', 'page.kakao.com'].includes(host) && !p.search && !p.hash && !p.port) return 'https://' + host + path
+  return p.href.replace(/\/$/, '')
+}
+const notifierLanguage = value => {
+  const p = new URL(value)
+  const host = p.hostname.replace(/^www\./, '')
+  if (p.protocol !== 'https:' || p.username || p.password || p.port || p.search || p.hash) return null
+  if (host === 'page.kakao.com' && /^\/content\/[0-9]+\/?$/.test(p.pathname)) return 'RAW'
+  if (host === 'en-thunderscans.com' && /^\/comics\/[a-z0-9-]+\/?$/.test(p.pathname)) return 'ENG'
+  if (['qimanga.com', 'vortexscans.org'].includes(host) && /^\/series\/[a-z0-9-]+\/?$/.test(p.pathname)) return 'ENG'
+  return null
+}
+const quickAddInfo = value => {
+  const parsed = new URL(value)
+  if (parsed.port || parsed.search || parsed.hash) fail('ใช้ URL หน้าเรื่องโดยไม่มี query หรือ fragment')
+  const canonical = sourceIdentity(value), p = new URL(canonical)
+  if (p.hostname === 'mangadex.org' && /^\/title\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(p.pathname)) return { name: 'MangaDex', kind: 'mangadex', lang: 'ENG', url: canonical }
+  if (p.hostname === 'en-thunderscans.com' && /^\/comics\/[a-z0-9-]+$/.test(p.pathname)) return { name: 'Thunder Scans', kind: 'site_feed', lang: 'ENG', url: canonical }
+  if (p.hostname === 'qimanga.com' && /^\/series\/[a-z0-9-]+$/.test(p.pathname)) return { name: 'QiManga', kind: 'site_feed', lang: 'ENG', url: canonical }
+  return { name: p.hostname, kind: 'manual', lang: p.hostname === 'page.kakao.com' ? 'RAW' : 'ENG', url: canonical }
 }
 const metadataUrl = value => {
   if (typeof value !== 'string' || value.length > 2000) return false
@@ -129,6 +159,25 @@ export function applyMutation(snapshot, action, payload) {
       items.push({ id: nextId(items), name, url: siteUrl, lang, status: 'รอ Adapter และตรวจสิทธิ์' })
     }
     saveWebsiteRegistry(snapshot, items)
+  } else if (action === 'quick-add') {
+    const sourceUrl = url(payload.url)
+    const info = quickAddInfo(sourceUrl)
+    const matches = t.sources.filter(row => sourceIdentity(row.url) === info.url)
+    if (matches.length > 1) fail('พบ URL นี้หลายแหล่ง กรุณาเลือกจากรายการเดิม', 409)
+    if (matches.length === 1) {
+      // A repeated add is idempotent: preserve original ID, kind, chapter and status.
+      const parent = t.manga.find(row => row.id === matches[0].manga_id)
+      parent.tracked = 1
+    } else {
+      const title = text(payload.title)
+      if (!title) fail('กรุณายืนยันชื่อเรื่อง')
+      // Exact-title matches are not enough to silently merge different works.
+      const manga_id = nextId(t.manga)
+      t.manga.push({ id: manga_id, title, aliases: '', raw_done: '', eng_done: '', th_done: '', translated: '', tracked: 1 })
+      t.sources.push({ id: nextId(t.sources), manga_id, ...info, interval: 60,
+        enabled: info.kind === 'manual' ? 0 : 1, checked: null,
+        status: info.kind === 'manual' ? 'ยังไม่รองรับตรวจอัตโนมัติ' : 'รอตรวจรอบแรก' })
+    }
   } else if (action === 'manga') {
     const title = text(payload.title)
     if (!title) fail('กรุณากรอกชื่อเรื่อง')
@@ -147,12 +196,19 @@ export function applyMutation(snapshot, action, payload) {
     if (!KINDS.has(kind) || !LANGS.has(lang) || (lang === 'ALL' && kind !== 'mangadex') || !name) fail('ชนิด ภาษา หรือชื่อเว็บไซต์ไม่ถูกต้อง')
     if (kind === 'mangadex' && !/^https:\/\/(www\.)?mangadex\.org\/title\/[0-9a-f-]{36}(?:\/|$)/i.test(sourceUrl)) fail('URL MangaDex ไม่ถูกต้อง')
     if (kind === 'site_feed' && (lang !== 'ENG' || !/^https:\/\/(?:en-thunderscans\.com\/comics|qimanga\.com\/series)\/[a-z0-9-]+\/?$/i.test(sourceUrl))) fail('URL ฟีดเว็บไซต์ไม่ถูกต้อง')
+    if (kind === 'notifier' && notifierLanguage(sourceUrl) !== lang) fail('URL หรือภาษา Notifier Bridge ไม่ถูกต้อง')
     const interval = Math.max(30, Math.min(1440, Number(payload.interval || 60)))
     if (!Number.isInteger(interval)) fail('รอบตรวจไม่ถูกต้อง')
     const values = { manga_id, name, url: sourceUrl, kind, lang, interval, enabled: payload.enabled ? 1 : 0, checked: null }
     if (t.sources.some(row => row.manga_id === manga_id && row.url === sourceUrl && row.lang === lang && row.id !== Number(payload.id))) fail('แหล่งข้อมูลซ้ำ')
-    if (payload.id) { const row = t.sources.find(row => row.id === id(payload.id)); if (!row) fail('ไม่พบแหล่งข้อมูล', 404); Object.assign(row, values) }
-    else t.sources.push({ id: nextId(t.sources), ...values, status: 'ยังไม่ตรวจ' })
+    if (payload.id) {
+      const row = t.sources.find(row => row.id === id(payload.id))
+      if (!row) fail('ไม่พบแหล่งข้อมูล', 404)
+      if ((kind === 'notifier' || row.kind === 'notifier') && (row.manga_id !== manga_id || row.lang !== lang || new URL(row.url).hostname.replace(/^www\./, '') !== new URL(sourceUrl).hostname.replace(/^www\./, ''))) fail('ห้ามย้ายประวัติ Notifier ไปยังเรื่อง ภาษา หรือเว็บไซต์อื่น')
+      const mappingChanged = row.kind !== kind || row.url !== sourceUrl || row.lang !== lang || row.manga_id !== manga_id
+      Object.assign(row, values, { checked: mappingChanged ? null : row.checked,
+        status: mappingChanged ? kind === 'notifier' ? 'รอซิงก์ Notifier' : 'รอตรวจใหม่' : row.status })
+    } else t.sources.push({ id: nextId(t.sources), ...values, status: kind === 'notifier' ? 'รอซิงก์ Notifier' : 'ยังไม่ตรวจ' })
   } else if (action === 'release') {
     const source = t.sources.find(row => row.id === id(payload.source_id))
     if (!source) fail('ไม่พบแหล่งข้อมูล', 404)

@@ -39,17 +39,17 @@ const DAILY_HOSTS = { thunder: 'en-thunderscans.com', qi: 'qimanga.com' }
 /** Read the worker's daily digest file; keep only well-formed entries on the expected hosts. */
 export async function readDaily(env = process.env, fetcher = fetch) {
   const response = await github(storeConfig({ ...env, MW_DATA_PATH: env.MW_DIGEST_PATH || 'daily-digest.json' }), 'GET', null, fetcher)
-  if (response.status === 404) return { started: null, checked: {}, items: [] }
+  if (response.status === 404) return { started: null, checked: {}, items: [], newSeries: [] }
   if (!response.ok) throw new StoreError('อ่านอัปเดตรายวันไม่สำเร็จ')
   const file = await response.json()
   let state
   try { state = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8')) } catch { throw new StoreError('ไฟล์อัปเดตรายวันไม่ถูกต้อง') }
   if (file.encoding !== 'base64' || state?.version !== 1 || !state.items || typeof state.items !== 'object') throw new StoreError('ไฟล์อัปเดตรายวันไม่ถูกต้อง')
-  const items = Object.values(state.items).filter(item => {
+  const clean = rows => Object.values(rows ?? {}).filter(item => {
     if (!item || !Object.hasOwn(DAILY_HOSTS, item.site) || ![item.title, item.slug, item.chapter, item.url, item.at].every(value => typeof value === 'string') || Number.isNaN(Date.parse(item.at))) return false
     try { const url = new URL(item.url); return url.protocol === 'https:' && url.host === DAILY_HOSTS[item.site] && !url.username && !url.password } catch { return false }
   }).map(({ site, title, slug, chapter, url, premium, at }) => ({ site, title, slug, chapter, url, premium: premium === true, at }))
-  return { started: state.started ?? null, checked: state.watermarks ?? {}, items }
+  return { started: state.started ?? null, checked: state.watermarks ?? {}, items: clean(state.items), newSeries: clean(state.new_series) }
 }
 
 export async function writeSnapshot(config, snapshot, sha, fetcher = fetch) {

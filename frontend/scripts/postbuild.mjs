@@ -32,7 +32,7 @@ const template = await readFile(join(root, 'sw.template.js'), 'utf8')
 const sw = template.replace('__CACHE_VERSION__', version).replace('__APP_BASE__', base).replace('__STATIC_ASSETS__', JSON.stringify(staticPaths))
 await writeFile(join(dist, 'sw.js'), sw)
 
-const routeNames = ['dashboard', 'updates', 'raw', 'library', 'watchlist', 'discover', 'queue', 'calendar', 'sources', 'notifications', 'logs', 'database', 'settings']
+const routeNames = ['dashboard', 'today', 'updates', 'raw', 'library', 'watchlist', 'discover', 'queue', 'calendar', 'sources', 'notifications', 'logs', 'database', 'settings']
 const fallback = `<!doctype html><html lang="th"><meta charset="utf-8"><title>MangaWatcher</title><script>const base=${JSON.stringify(base)},routes=${JSON.stringify(routeNames)};const part=location.pathname.startsWith(base)?location.pathname.slice(base.length).replace(/\\/$/,''):'';const next=new URL(base,location.origin);if(routes.includes(part))next.searchParams.set('view',part);location.replace(next.href+location.hash);</script></html>`
 await writeFile(join(dist, '404.html'), fallback)
 console.log(`PWA static cache ${version}: ${assets.length} files`)

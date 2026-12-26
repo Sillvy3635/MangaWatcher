@@ -13,7 +13,7 @@ from urllib.parse import quote, urlparse
 import xml.etree.ElementTree as ET
 
 from discord_notify import post_message
-from server import date_iso, normalize
+from server import chapter_key, date_iso, normalize
 from site_feeds import QI_HOST, THUNDER_HOST, _title_key
 
 BANGKOK = timezone(timedelta(hours=7))
@@ -24,6 +24,7 @@ MAX_THUNDER_PAGES = 40
 MAX_MISSING_PAGES = 3
 OVERLAP = timedelta(hours=2)
 KEEP_SENT = timedelta(days=3)
+KEEP_NEW_SERIES = timedelta(days=120)
 EMBED_LIMIT = 3800
 SITES = {'thunder': 'Thunder Scans', 'qi': 'QiManga'}
 THAI_MONTHS = ('ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.')
@@ -148,10 +149,25 @@ def fetch_site(site, since, now, requester, pause):
     return items, False, None
 
 
+def note_new_series(state, items, now):
+    """Remember a series when its opening chapter (0 or 1) appears; later chapters never qualify."""
+    known = state.setdefault('new_series', {})
+    for item in items:
+        if not item['chapter'] or chapter_key(item['chapter'])[0] == 0 or Decimal(item['chapter']) > 1:
+            continue
+        key = item['site'] + ':' + (_title_key(item['title']) or item['title'])
+        if key not in known or _when(item['at']) < _when(known[key]['at']):
+            known[key] = {name: item[name] for name in ('site', 'title', 'slug', 'chapter', 'url', 'premium', 'at')}
+    for key, item in list(known.items()):
+        if now - _when(item['at']) > KEEP_NEW_SERIES:
+            del known[key]
+
+
 def collect(state, now, requester, pause=time.sleep):
     """Merge unseen feed entries. One failing site does not block the other."""
     added, errors = 0, {}
     started = _when(state['started'])
+    note_new_series(state, state['items'].values(), now)
     for site in SITES:
         mark = state['watermarks'].get(site)
         since = max(started, _when(mark) - OVERLAP) if mark else started
@@ -160,6 +176,7 @@ def collect(state, now, requester, pause=time.sleep):
         except Exception as exc:
             errors[site] = str(exc)[:200]
             continue
+        note_new_series(state, found, now)
         for item in found:
             key = _key(item)
             if _when(item['at']) > since and key not in state['items']:

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chapterRanges, dayKey, groupDay } from "./src/dailyFeed.mjs";
+import { chapterRanges, dayKey, groupDay, listNewSeries } from "./src/dailyFeed.mjs";
 
 const item = (over) => ({ site: "thunder", title: "Other", slug: "other", chapter: "1", url: "https://en-thunderscans.com/other-chapter-1", premium: false, at: "2026-12-27T03:00:00+00:00", ...over });
 
@@ -30,4 +30,10 @@ test("groups one day, puts tracked series first and separates paid chapters", ()
   const qi = groups.find((g) => g.site === "qi");
   assert.deepEqual([qi.free, qi.paid], ["5", "7"]);
   assert.equal(groups.at(-1).novel, true);
+});
+
+test("new series respect the period, newest first, with tracked and novel flags", () => {
+  const items = [item({ title: "Old", at: "2026-12-01T00:00:00Z" }), item({ title: "A [Novel]", at: "2026-12-25T00:00:00Z" }), item({ title: "B", at: "2026-12-26T00:00:00Z" })];
+  const rows = listNewSeries(items, Date.parse("2026-12-20T00:00:00Z"), [{ id: 1, title: "B", aliases: "", tracked: 1 }], []);
+  assert.deepEqual(rows.map((r) => [r.title, r.tracked, r.novel]), [["B", true, false], ["A [Novel]", false, true]]);
 });

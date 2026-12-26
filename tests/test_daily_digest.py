@@ -162,6 +162,31 @@ class DailyDigestTests(unittest.TestCase):
         self.assertIn('thunder', world.run(BEFORE)['errors'])
         self.assertNotIn('https://en-thunderscans.com/feed/?paged=5', world.fetched)
 
+    def test_new_series_is_remembered_after_items_are_pruned(self):
+        world = World()
+        old = BEFORE - timedelta(days=5)
+        world.feeds['qi'] = rss(qi('Fresh', 'fresh', 2, BEFORE), qi('Fresh', 'fresh', 1, BEFORE - timedelta(hours=1), premium=True),
+                                qi('Prologue', 'prologue', 0, old), qi('Running', 'running', 10, BEFORE))
+        world.run(BEFORE)
+        self.assertEqual({item['title'] for item in world.state['new_series'].values()}, {'Fresh', 'Prologue'})
+        self.assertNotIn('Prologue', {item['title'] for item in world.state['items'].values()})
+        world.run(AFTER)
+        # The same opening chapter becoming free later must not look like another launch.
+        world.feeds['qi'] = rss(qi('Fresh', 'fresh', 1, AFTER + timedelta(days=10)))
+        world.run(AFTER + timedelta(days=10))
+        fresh = next(item for item in world.state['new_series'].values() if item['title'] == 'Fresh')
+        self.assertEqual(datetime.fromisoformat(fresh['at']), BEFORE - timedelta(hours=1))
+        world.feeds['qi'] = rss()
+        world.run(AFTER + timedelta(days=130))
+        self.assertEqual(world.state['new_series'], {})
+
+    def test_state_saved_before_new_series_existed_is_upgraded(self):
+        state = dd.new_state(BEFORE)
+        item = dd.parse_feed(rss(qi('Fresh', 'fresh', 1, BEFORE)), 'qi', BEFORE)[0]
+        state['items'][dd._key(item)] = item
+        dd.collect(state, BEFORE, World().request, lambda _: None)
+        self.assertEqual(len(state['new_series']), 1)
+
     def test_page_limit_is_reported_as_gap(self):
         world = World()
         world.feeds['thunder'] = [rss(thunder('A', 'a', n, BEFORE)) for n in range(1, dd.MAX_THUNDER_PAGES + 5)]

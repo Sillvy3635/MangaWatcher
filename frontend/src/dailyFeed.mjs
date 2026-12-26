@@ -20,8 +20,8 @@ export function chapterRanges(chapters) {
   return runs.map(([a, b]) => a === b ? a : `${a}–${b}`).join(", ");
 }
 
-/** Group one Bangkok day's entries by site and series: tracked first, then newest. */
-export function groupDay(items, day, manga, sources) {
+/** Build a check for tracked series, by title/alias or by the series URL of its source. */
+function trackedMatcher(manga, sources) {
   const tracked = new Map(manga.filter((row) => row.tracked).map((row) => [row.id, row]));
   const names = new Set([...tracked.values()].flatMap((row) => `${row.title}|${row.aliases || ""}`.split("|")).map(titleKey).filter(Boolean));
   const slugs = new Set();
@@ -32,6 +32,21 @@ export function groupDay(items, day, manga, sources) {
       if (site) slugs.add(`${site}:${url.pathname.replace(/\/$/, "").split("/").at(-1)}`);
     } catch { /* A source without a usable URL cannot match by slug. */ }
   }
+  return (item) => names.has(titleKey(item.title)) || slugs.has(`${item.site}:${item.slug}`);
+}
+const isNovel = (title) => /\[novel\]/i.test(title);
+
+/** Series whose opening chapter appeared after `since`, newest first. */
+export function listNewSeries(items, since, manga, sources) {
+  const tracked = trackedMatcher(manga, sources);
+  return items.filter((item) => Date.parse(item.at) >= since)
+    .map((item) => ({ ...item, key: `${item.site}:${titleKey(item.title) || item.title}`, novel: isNovel(item.title), tracked: tracked(item) }))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** Group one Bangkok day's entries by site and series: tracked first, then newest. */
+export function groupDay(items, day, manga, sources) {
+  const tracked = trackedMatcher(manga, sources);
   const groups = new Map();
   for (const item of items) {
     if (dayKey(item.at) !== day) continue;
@@ -49,8 +64,8 @@ export function groupDay(items, day, manga, sources) {
       key, site: newest.site, title: newest.title, url: newest.url, at: newest.at,
       free: chapterRanges(free),
       paid: chapterRanges(members.filter((item) => item.chapter && item.premium && !free.includes(item.chapter)).map((item) => item.chapter)),
-      novel: /\[novel\]/i.test(newest.title),
-      tracked: names.has(titleKey(newest.title)) || members.some((item) => slugs.has(`${item.site}:${item.slug}`)),
+      novel: isNovel(newest.title),
+      tracked: members.some(tracked),
     };
   }).sort((a, b) => Number(b.tracked) - Number(a.tracked) || Date.parse(b.at) - Date.parse(a.at));
 }

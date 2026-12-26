@@ -33,6 +33,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sparkles,
   Sun,
   Trash2,
   Workflow,
@@ -42,6 +43,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { MonthlyCalendar } from "./MonthlyCalendar";
+import { NewSeriesPage } from "./NewSeriesPage";
 import { TodayPage } from "./TodayPage";
 import { api, ApiError, clearSession, cloudMode, getState, importSnapshot, loginUrl } from "./api";
 import {
@@ -74,6 +76,7 @@ type Icon = typeof LayoutDashboard;
 const navigation: { id: Page; label: string; icon: Icon; group: string }[] = [
   { id: "dashboard", label: "ภาพรวม", icon: LayoutDashboard, group: "ข้อมูล" },
   { id: "today", label: "อัปเดตวันนี้", icon: Sun, group: "ข้อมูล" },
+  { id: "discover", label: "เรื่องใหม่", icon: Sparkles, group: "ข้อมูล" },
   { id: "updates", label: "อัปเดตล่าสุด", icon: Radio, group: "ข้อมูล" },
   { id: "raw", label: "ติดตามต้นฉบับ", icon: Languages, group: "ข้อมูล" },
   { id: "library", label: "มังงะทั้งหมด", icon: BookOpen, group: "คลังและงานแปล" },
@@ -83,7 +86,6 @@ const navigation: { id: Page; label: string; icon: Icon; group: string }[] = [
     icon: ListFilter,
     group: "คลังและงานแปล",
   },
-  { id: "discover", label: "ค้นหาเรื่องใหม่", icon: Search, group: "คลังและงานแปล" },
   { id: "queue", label: "คิวงานแปล", icon: Workflow, group: "คลังและงานแปล" },
   {
     id: "calendar",
@@ -1067,7 +1069,7 @@ function App() {
             <div>
               <p className="eyebrow">MANGAWATCHER / {pageTitle(page)}</p>
               <h1>{pageTitle(page)}</h1>
-              <p>{page === "today" ? "ทุกเรื่องที่ Thunder Scans และ QiManga ลงในวันนั้น เรื่องที่ติดตามอยู่บนสุด" : "จัดการข้อมูลมังงะและงานแปลจากแหล่งที่คุณเพิ่มไว้"}</p>
+              <p>{page === "today" ? "ทุกเรื่องที่ Thunder Scans และ QiManga ลงในวันนั้น เรื่องที่ติดตามอยู่บนสุด" : page === "discover" ? "เรื่องที่ Thunder Scans และ QiManga เพิ่งเริ่มลงตอนแรก" : "จัดการข้อมูลมังงะและงานแปลจากแหล่งที่คุณเพิ่มไว้"}</p>
             </div>
             <div className="heading-actions">
               {headingActions}
@@ -1216,14 +1218,7 @@ function App() {
                 />
               </>,
             )}
-          {page === "discover" &&
-            section(
-              "ค้นหาเรื่องใหม่",
-              empty(
-                "ยังไม่มีแหล่งค้นหาทั้งเว็บไซต์",
-                "ระบบตรวจเฉพาะเรื่องและฟีดที่เพิ่มไว้ การค้นหาข้ามเว็บไซต์ต้องมี API หรือฟีดที่ได้รับอนุญาตจากเจ้าของเว็บ",
-              ),
-            )}
+          {page === "discover" && <NewSeriesPage manga={data.manga} sources={data.sources} />}
           {page === "queue" &&
             section(
               "คิวงานแปลรายตอน",

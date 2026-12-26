@@ -2,10 +2,17 @@ name: Update manga metadata
 on:
   schedule:
     - cron: '17 * * * *'
+    # Extra attempts just after 21:00 Bangkok, because GitHub often delays or drops hourly runs.
+    - cron: '7,27,47 14 * * *'
   workflow_dispatch:
     inputs:
       test_discord:
         description: Send a labelled Discord connection test (no fake chapter)
+        type: boolean
+        required: false
+        default: false
+      test_daily:
+        description: Send a labelled test to the daily digest channel (no fake chapter)
         type: boolean
         required: false
         default: false
@@ -41,4 +48,6 @@ jobs:
           MW_DATA_TOKEN: ${{ secrets.MW_DATA_TOKEN }}
           MW_DISCORD_WEBHOOK_URL: ${{ secrets.MW_DISCORD_WEBHOOK_URL }}
           MW_DISCORD_TEST: ${{ inputs.test_discord }}
+          MW_DISCORD_DAILY_WEBHOOK_URL: ${{ secrets.MW_DISCORD_DAILY_WEBHOOK_URL }}
+          MW_DISCORD_DAILY_TEST: ${{ inputs.test_daily }}
         run: python cloud_worker.py

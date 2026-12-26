@@ -81,10 +81,12 @@ def message(snapshot, release_ids):
     return '\n'.join(lines), included
 
 
-def post_message(webhook, content, requester, pause=time.sleep):
+def post_message(webhook, content, requester, pause=time.sleep, embeds=None):
     endpoint = webhook_endpoint(webhook)
-    body = json.dumps({'content': content, 'username': 'MangaWatcher',
-                       'allowed_mentions': {'parse': []}}, ensure_ascii=False).encode('utf-8')
+    payload = {'content': content, 'username': 'MangaWatcher', 'allowed_mentions': {'parse': []}}
+    if embeds:
+        payload['embeds'] = embeds
+    body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
     for attempt in range(3):
         status, raw = requester(endpoint, method='POST', body=body, tries=1)
         if status == 200:

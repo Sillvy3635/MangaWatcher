@@ -18,6 +18,8 @@ from notifier_bridge import read_notifier, candidate
 import daily_digest
 
 MAX_BYTES = 900_000
+# This one list page is about 1.1 MB; every other response keeps the normal limit.
+LARGE_PAGES = {daily_digest.ASURA_LIST: 3_000_000}
 USER_AGENT = 'MangaWatcher-cloud/0.1 (personal metadata tracker)'
 
 
@@ -70,7 +72,7 @@ def request_bytes(url, method='GET', body=None, token=None, tries=3):
         try:
             conn.request(method, path, body=body, headers=headers)
             response = conn.getresponse()
-            response_limit = 1_400_000 if token else MAX_BYTES
+            response_limit = 1_400_000 if token else LARGE_PAGES.get(url, MAX_BYTES)
             raw = response.read(response_limit + 1)
             if len(raw) > response_limit:
                 raise ValueError('ข้อมูลที่รับเกินขนาดที่รองรับ')

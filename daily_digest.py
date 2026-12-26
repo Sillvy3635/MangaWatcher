@@ -1,7 +1,7 @@
 """Daily Discord digest of every chapter in the public Thunder and QiManga feeds.
 
-Mgeko has no feed, so its two public list pages are read instead. It is shown on the web
-pages only and never sent to Discord.
+Mgeko and Asura have no feed, so their public list pages are read instead. They are shown on
+the web pages only and never sent to Discord.
 
 Collected entries live in their own private JSON file, so a digest problem can never
 damage or conflict with the main MangaWatcher snapshot.
@@ -30,12 +30,14 @@ OVERLAP = timedelta(hours=2)
 KEEP_SENT = timedelta(days=3)
 KEEP_NEW_SERIES = timedelta(days=120)
 EMBED_LIMIT = 3800
-SITES = {'thunder': 'Thunder Scans', 'qi': 'QiManga', 'mgeko': 'Mgeko'}
+SITES = {'thunder': 'Thunder Scans', 'qi': 'QiManga', 'mgeko': 'Mgeko', 'asura': 'Asura Scans'}
 DISCORD_SITES = ('thunder', 'qi')
 MGEKO_HOST = 'www.mgeko.cc'
 MGEKO_UPDATES = f'https://{MGEKO_HOST}/jumbo/manga/'
 MGEKO_ADDED = f'https://{MGEKO_HOST}/browse-comics/?sort=recently_added'
 MAX_MGEKO_PAGES = 5
+ASURA_HOST = 'asurascans.com'
+ASURA_LIST = f'https://{ASURA_HOST}/comics'
 # Mgeko only shows relative ages, which are too coarse to place anything older than a day.
 MGEKO_FIRST_READ = timedelta(hours=24)
 AGE_UNITS = {'s': 1, 'm': 60, 'h': 3600, 'd': 86400, 'w': 604800, 'mo': 2592000, 'y': 31536000}
@@ -166,7 +168,45 @@ def parse_mgeko_added(raw, now):
     return _mgeko_items(raw, now, '<article class="comic-card', r'>\s*Ch\.\s*(?P<number>\d[\d.-]*)(?P<age>[^<]*)<')
 
 
+def _astro(value):
+    """Decode Astro's serialized props: [0, value], [1, list], or [0] for nothing."""
+    if isinstance(value, list):
+        if len(value) < 2:
+            return None
+        return [_astro(entry) for entry in value[1]] if value[0] == 1 else _astro(value[1])
+    return {name: _astro(entry) for name, entry in value.items()} if isinstance(value, dict) else value
+
+
+def parse_asura(raw, now):
+    """Read the chapter list embedded in Asura's public list page; fail loudly if it changed."""
+    island = re.search(r'<astro-island\b[^>]*\bcomponent-url="[^"]*/LatestUpdates\.[^"]*"[^>]*>', raw.decode('utf-8', 'replace'))
+    props = re.search(r'\sprops="([^"]*)"', island[0]) if island else None
+    try:
+        chapters = _astro(json.loads(unescape(props[1])))['chapters'] if props else []
+    except (ValueError, KeyError, TypeError):
+        chapters = []
+    result = []
+    for entry in chapters if isinstance(chapters, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        title, slug, path, number = (entry.get(name) for name in ('comic_name', 'comic_slug', 'comic_public_url', 'number'))
+        published, until = date_iso(entry.get('published_at')), date_iso(entry.get('early_access_until'))
+        if (not title or not slug or not published or isinstance(number, bool) or not isinstance(number, (int, float))
+                or not re.fullmatch(r'/comics/[\w%.~-]+', path or '')):
+            continue
+        # Early access ends on its own; a paid chapter without an end date stays locked.
+        locked = _when(until) > now if until else bool(entry.get('is_premium'))
+        result.append({'site': 'asura', 'title': ' '.join(title.split())[:200], 'slug': slug[:200], 'chapter': normalize(number),
+                       'url': f'https://{ASURA_HOST}{path}/chapter/{normalize(number)}', 'premium': locked, 'at': published, 'sent': False})
+    if not result:
+        raise ValueError('อ่านรายการจาก Asura ไม่ได้ หน้าเว็บอาจเปลี่ยนรูปแบบ')
+    return result
+
+
 def _key(item):
+    if item['site'] == 'asura':
+        # Asura changes the code at the end of its series URLs from time to time.
+        return f"asura:{item['slug']}:{item['chapter']}"
     # A chapter that later becomes free is a separate update from its paid early access.
     return item['url'] + ('|premium' if item['premium'] else '')
 
@@ -180,6 +220,8 @@ def fetch_site(site, since, now, requester, pause):
             url = f'https://{QI_HOST}/rss.xml'
         elif site == 'mgeko':
             url = MGEKO_UPDATES + ('' if page == 1 else f'?page={page}')
+        elif site == 'asura':
+            url = ASURA_LIST
         else:
             url = f'https://{THUNDER_HOST}/feed/' + ('' if page == 1 else f'?paged={page}')
         if page > 1:
@@ -195,7 +237,8 @@ def fetch_site(site, since, now, requester, pause):
                 raise RuntimeError(error)
             return items, False, error
         missing = 0
-        found = parse_mgeko_updates(raw, now) if site == 'mgeko' else parse_feed(raw, site, now)
+        parser = {'mgeko': parse_mgeko_updates, 'asura': parse_asura}.get(site)
+        found = parser(raw, now) if parser else parse_feed(raw, site, now)
         items += found
         for item in found:
             oldest = item['at'] if oldest is None or _when(item['at']) < _when(oldest) else oldest
@@ -208,6 +251,8 @@ def _remember(known, item):
     key = item['site'] + ':' + (_title_key(item['title']) or item['title'])
     if key not in known or _when(item['at']) < _when(known[key]['at']):
         known[key] = {name: item[name] for name in ('site', 'title', 'slug', 'chapter', 'url', 'premium', 'at')}
+    elif item['site'] == 'asura' and item['chapter'] == known[key]['chapter']:
+        known[key].update(url=item['url'], premium=item['premium'])
 
 
 def note_mgeko_added(state, now, requester):
@@ -261,6 +306,8 @@ def collect(state, now, requester, pause=time.sleep):
             if _when(item['at']) > since and key not in state['items']:
                 state['items'][key] = item
                 added += 1
+            elif site == 'asura' and key in state['items']:
+                state['items'][key].update(url=item['url'], premium=item['premium'])
         if error:
             # Keep the old watermark, so the next run reads the missing pages again.
             errors[site] = error

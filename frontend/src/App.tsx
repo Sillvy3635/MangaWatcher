@@ -1274,7 +1274,7 @@ function App() {
                   <span>เพิ่มตอนเอง</span>
                   <span>Thunder / QiManga: ใช้ RSS สาธารณะผูก URL รายเรื่อง</span>
                   {cloudMode && <span>Notifier Bridge: อ่านสถานะของรายการเดิม ไม่ดึงเว็บและไม่ส่ง Discord ซ้ำ</span>}
-                  <span>Asura: รอสิทธิ์หรือฟีดที่เว็บอนุญาต</span>
+                  <span>Asura: แสดงในหน้าอัปเดตวันนี้และเรื่องใหม่เท่านั้น ยังไม่ตรวจรายเรื่อง</span>
                 </div>,
               )}
             </>

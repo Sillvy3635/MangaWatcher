@@ -34,7 +34,7 @@ export async function readSnapshot(config, fetcher = fetch) {
   catch { throw new StoreError('ไฟล์ข้อมูลใน private repository ไม่ถูกต้อง') }
 }
 
-const DAILY_HOSTS = { thunder: 'en-thunderscans.com', qi: 'qimanga.com' }
+const DAILY_HOSTS = { thunder: 'en-thunderscans.com', qi: 'qimanga.com', mgeko: 'www.mgeko.cc' }
 
 /** Read the worker's daily digest file; keep only well-formed entries on the expected hosts. */
 export async function readDaily(env = process.env, fetcher = fetch) {

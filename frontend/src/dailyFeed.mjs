@@ -1,5 +1,5 @@
-export const SITES = { thunder: "Thunder Scans", qi: "QiManga" };
-const HOSTS = { "en-thunderscans.com": "thunder", "qimanga.com": "qi" };
+export const SITES = { thunder: "Thunder Scans", qi: "QiManga", mgeko: "Mgeko" };
+const HOSTS = { "en-thunderscans.com": "thunder", "qimanga.com": "qi", "www.mgeko.cc": "mgeko" };
 const bangkokDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" });
 
 export const dayKey = (value) => {

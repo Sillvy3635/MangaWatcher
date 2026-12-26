@@ -33,6 +33,23 @@ def qi(title, slug, chapter, at, premium=False):
     return (f'{title} – Chapter {chapter}' + (' (Premium)' if premium else ''), f'https://qimanga.com/series/{slug}/chapter-{chapter}', at)
 
 
+def mgeko_updates(*entries):
+    """Same markup as the public /jumbo/manga/ list."""
+    return ('<ul id="feed">' + ''.join(
+        f'<li class="entry novel-item">\n<a class="poster" href="/manga/{slug}/" aria-label="{escape(title)}"></a>'
+        f'<a class="bookname novel-title" title="x" href="/manga/{slug}/">{escape(title)}</a>'
+        f'<a class="read chapter-title" href="/reader/en/{slug}-chapter-{chapter}-eng-li/">Chapter {chapter}<svg></svg>\n</a>\n'
+        f'<span class="age"><i class="far fa-clock"></i>{age}</span></li>' for title, slug, chapter, age in entries) + '</ul>').encode()
+
+
+def mgeko_added(*entries):
+    """Same markup as the public "recently added" list."""
+    return ('<div id="books">' + ''.join(
+        f'<article class="comic-card novel-item"><a class="book" href="/manga/{slug}/" title="x">'
+        f'<span class="name comic-card__title novel-title">{escape(title)}</span><span class="meta"><span class="dot "></span>{meta}</span>'
+        f'<span class="desc">A hero 3 years ago</span></a></article>' for title, slug, meta in entries) + '</div>').encode()
+
+
 def snapshot(title='Tracked One', aliases='', tracked=1, url='https://example.com/x'):
     return {'tables': {'manga': [{'id': 1, 'title': title, 'aliases': aliases, 'tracked': tracked}],
                        'sources': [{'id': 1, 'manga_id': 1, 'url': url}]}}
@@ -43,6 +60,8 @@ class World:
     def __init__(self):
         self.stored, self.version, self.posts, self.fail_post = None, 0, [], None
         self.feeds = {'thunder': [rss()], 'qi': rss()}
+        self.mgeko = [mgeko_updates(('Ancient', 'ancient', 1, '2y ago'))]
+        self.added = mgeko_added(('Ancient', 'ancient', 'Ch. 9 &nbsp;&#183;&nbsp; 2 years ago'))
         self.fetched, self.broken_pages, self.broken_status = [], (), 404
 
     def request(self, url, method='GET', body=None, token=None, tries=3):
@@ -63,6 +82,11 @@ class World:
             self.posts.append(json.loads(body))
             return 200, b'{"id":"1"}'
         self.fetched.append(url)
+        if url == dd.MGEKO_ADDED:
+            return (403, b'') if self.added is None else (200, self.added)
+        if url.startswith(dd.MGEKO_UPDATES):
+            page = int((re.search(r'page=(\d+)', url) or [0, 1])[1])
+            return (403, b'') if self.mgeko is None else (200, self.mgeko[min(page, len(self.mgeko)) - 1])
         if 'qimanga.com' in url:
             return (500, b'') if self.feeds['qi'] is None else (200, self.feeds['qi'])
         page = int((re.search(r'paged=(\d+)', url) or [0, 1])[1])
@@ -179,6 +203,65 @@ class DailyDigestTests(unittest.TestCase):
         world.feeds['qi'] = rss()
         world.run(AFTER + timedelta(days=130))
         self.assertEqual(world.state['new_series'], {})
+
+    def test_mgeko_is_collected_for_the_web_but_never_sent_to_discord(self):
+        world = World()
+        world.mgeko = [mgeko_updates(("Hero's & Co", 'ab12-hero-s', '19-2', '12m ago'), ('Hour', 'hour', '30', '3h ago')),
+                       mgeko_updates(('Old', 'old', '4', '1d ago'))]
+        world.run(BEFORE)
+        items = {item['title']: item for item in world.state['items'].values()}
+        self.assertEqual(set(items), {"Hero's & Co", 'Hour'})
+        hero = items["Hero's & Co"]
+        self.assertEqual((hero['chapter'], hero['slug'], hero['url']),
+                         ('19.2', 'ab12-hero-s', 'https://www.mgeko.cc/reader/en/ab12-hero-s-chapter-19-2-eng-li/'))
+        self.assertEqual(datetime.fromisoformat(hero['at']), BEFORE - timedelta(minutes=12))
+        # A later, coarser age must not move an entry already stored.
+        world.mgeko = [mgeko_updates(("Hero's & Co", 'ab12-hero-s', '19-2', '1h ago'), ('Old', 'old', '4', '1d ago'))]
+        world.run(AFTER)
+        self.assertEqual(len([i for i in world.state['items'].values() if i['title'] == "Hero's & Co"]), 1)
+        self.assertEqual(world.posts, [])
+        self.assertEqual(world.state['sent_until'], dd.last_cutoff(AFTER).isoformat())
+        world.mgeko = [mgeko_updates(('Old', 'old', '4', '9d ago'))]
+        world.run(AFTER + timedelta(days=4))
+        self.assertEqual(world.state['items'], {})
+
+    def test_mgeko_new_series_come_from_recently_added_with_any_chapter(self):
+        world = World()
+        world.mgeko = [mgeko_updates(('Reupload', 'reupload', '1', '1h ago'), ('Old', 'old', '4', '2d ago'))]
+        world.added = mgeko_added(('Bulk', 'bulk', 'Ch. 16 &nbsp;&#183;&nbsp; 23 hours ago'), ('Empty', 'empty', 'Ongoing'))
+        world.run(BEFORE)
+        self.assertEqual([(i['title'], i['chapter'], i['url']) for i in world.state['new_series'].values()],
+                         [('Bulk', '16', 'https://www.mgeko.cc/manga/bulk/')])
+        world.added = mgeko_added(('Bulk', 'bulk', 'Ch. 17 &nbsp;&#183;&nbsp; 1 hour ago'))
+        world.run(AFTER + timedelta(days=3))
+        bulk = next(iter(world.state['new_series'].values()))
+        self.assertEqual(datetime.fromisoformat(bulk['at']), BEFORE - timedelta(hours=23))
+
+    def test_mgeko_failure_or_new_layout_is_reported_without_blocking_discord(self):
+        for page in (None, b'<html>changed</html>'):
+            world = World()
+            world.feeds['thunder'] = [rss(thunder('A', 'a', 1, BEFORE))]
+            world.feeds['qi'] = rss(qi('Past', 'past', 5, BEFORE - timedelta(days=9)))
+            world.mgeko = None if page is None else [page]
+            world.added = page
+            errors = world.run(BEFORE)['errors']
+            self.assertEqual(set(errors), {'mgeko', 'mgeko_added'})
+            self.assertNotIn('mgeko', world.state['watermarks'])
+            world.run(AFTER)
+            self.assertIn('• A', world.text())
+            self.assertNotIn('Mgeko', world.text())
+            self.assertNotIn('⚠️', world.text())
+
+    def test_mgeko_reading_stops_at_page_limit(self):
+        world = World()
+        world.mgeko = [mgeko_updates(('A', 'a', '1', '1h ago'))]
+        world.run(BEFORE)
+        self.assertEqual(len([u for u in world.fetched if u.startswith(dd.MGEKO_UPDATES)]), dd.MAX_MGEKO_PAGES)
+
+    def test_mgeko_ages(self):
+        for text, expected in (('45s ago', 45), ('12m ago', 720), ('1 hour, 5 minutes ago', 3900), ('2 months ago', 5184000), ('just now', 0)):
+            self.assertEqual(dd._age(text).total_seconds(), expected)
+        self.assertIsNone(dd._age('Ongoing'))
 
     def test_state_saved_before_new_series_existed_is_upgraded(self):
         state = dd.new_state(BEFORE)

@@ -54,7 +54,7 @@ export function NewSeriesPage({ manga, sources }: { manga: Manga[]; sources: Sou
       </div>
       <div className="calendar-filters">
         <div className="calendar-legend" aria-label="กรองตามเว็บไซต์">
-          {(["ALL", "thunder", "qi"] as const).map((id) => <button key={id} type="button" className={`calendar-legend-item ${site === id ? "is-active" : ""}`} aria-pressed={site === id} onClick={() => setSite(id)}>{id === "ALL" ? "ทุกเว็บ" : SITES[id]}</button>)}
+          {(["ALL", "thunder", "qi", "mgeko"] as const).map((id) => <button key={id} type="button" className={`calendar-legend-item ${site === id ? "is-active" : ""}`} aria-pressed={site === id} onClick={() => setSite(id)}>{id === "ALL" ? "ทุกเว็บ" : SITES[id]}</button>)}
         </div>
         <div className="calendar-filter-actions">
           <label className="calendar-tracked"><input type="checkbox" checked={hideNovels} onChange={(e) => setHideNovels(e.target.checked)} />ซ่อนนิยาย</label>
@@ -74,7 +74,7 @@ export function NewSeriesPage({ manga, sources }: { manga: Manga[]; sources: Sou
           </a>
         </li>)}
       </ul>}
-      {feed && <p className="section-note">นับเป็นเรื่องใหม่เมื่อเว็บลงตอน 0 หรือตอน 1 ในฟีด RSS · กดเพื่อเปิดตอนแรก · เริ่มเก็บข้อมูลปลายเดือนธันวาคม 2569 เรื่องที่เปิดก่อนหน้านั้นอาจไม่ครบ</p>}
+      {feed && <p className="section-note">Thunder และ QiManga นับเมื่อลงตอน 0 หรือตอน 1 ในฟีด RSS กดเพื่อเปิดตอนแรก · Mgeko ใช้รายการเรื่องที่เว็บเพิ่งเพิ่ม ซึ่งอาจเป็นเรื่องเก่าที่เพิ่งนำมาลง วันที่เป็นวันอัปเดตตอนโดยประมาณ กดเพื่อเปิดหน้าเรื่อง · เริ่มเก็บข้อมูลปลายเดือนธันวาคม 2569 เรื่องที่เปิดก่อนหน้านั้นอาจไม่ครบ</p>}
     </section>
   );
 }

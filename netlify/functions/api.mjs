@@ -1,6 +1,6 @@
 import { authConfig, finishLogin, getSession, logout, requireMutation, startLogin } from '../../cloud/auth.mjs'
 import { applyMutation, toState, validateSnapshot } from '../../cloud/model.mjs'
-import { readSnapshot, storeConfig, StoreError, writeSnapshot } from '../../cloud/store.mjs'
+import { readDaily, readSnapshot, storeConfig, StoreError, writeSnapshot } from '../../cloud/store.mjs'
 
 export const config = { path: '/api/*', rateLimit: { windowLimit: 120, windowSize: 60, aggregateBy: ['ip', 'domain'] } }
 const MUTATIONS = new Set(['quick-add', 'manga', 'source', 'website', 'release', 'task', 'bulk-track', 'settings', 'delete'])
@@ -72,6 +72,7 @@ export default async function handler(request) {
       const { snapshot, sha } = await readSnapshot(storeConfig())
       return reply(200, route === 'state' ? toState(snapshot) : snapshot, { ETag: `"${sha}"` })
     }
+    if (request.method === 'GET' && route === 'daily') return reply(200, await readDaily())
     return reply(404, { error: 'ไม่พบ endpoint' })
   } catch (error) {
     const status = Number.isInteger(error?.status) && error.status >= 400 && error.status < 600 ? error.status : 500

@@ -33,6 +33,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sun,
   Trash2,
   Workflow,
   X,
@@ -41,6 +42,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { MonthlyCalendar } from "./MonthlyCalendar";
+import { TodayPage } from "./TodayPage";
 import { api, ApiError, clearSession, cloudMode, getState, importSnapshot, loginUrl } from "./api";
 import {
   emptyState,
@@ -55,6 +57,7 @@ import {
 
 type Page =
   | "dashboard"
+  | "today"
   | "updates"
   | "raw"
   | "library"
@@ -70,6 +73,7 @@ type Page =
 type Icon = typeof LayoutDashboard;
 const navigation: { id: Page; label: string; icon: Icon; group: string }[] = [
   { id: "dashboard", label: "ภาพรวม", icon: LayoutDashboard, group: "ข้อมูล" },
+  { id: "today", label: "อัปเดตวันนี้", icon: Sun, group: "ข้อมูล" },
   { id: "updates", label: "อัปเดตล่าสุด", icon: Radio, group: "ข้อมูล" },
   { id: "raw", label: "ติดตามต้นฉบับ", icon: Languages, group: "ข้อมูล" },
   { id: "library", label: "มังงะทั้งหมด", icon: BookOpen, group: "คลังและงานแปล" },
@@ -1063,7 +1067,7 @@ function App() {
             <div>
               <p className="eyebrow">MANGAWATCHER / {pageTitle(page)}</p>
               <h1>{pageTitle(page)}</h1>
-              <p>จัดการข้อมูลมังงะและงานแปลจากแหล่งที่คุณเพิ่มไว้</p>
+              <p>{page === "today" ? "ทุกเรื่องที่ Thunder Scans และ QiManga ลงในวันนั้น เรื่องที่ติดตามอยู่บนสุด" : "จัดการข้อมูลมังงะและงานแปลจากแหล่งที่คุณเพิ่มไว้"}</p>
             </div>
             <div className="heading-actions">
               {headingActions}
@@ -1164,6 +1168,7 @@ function App() {
               )}
             </>
           )}
+          {page === "today" && <TodayPage manga={data.manga} sources={data.sources} />}
           {(page === "updates" || page === "raw") &&
             section(
               page === "raw" ? "ตอนต้นฉบับที่ตรวจพบ" : "ตอนจากทุกแหล่ง",

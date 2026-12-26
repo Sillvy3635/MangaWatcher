@@ -1050,3 +1050,23 @@ button.calendar-legend-item:hover,
   .calendar-details-list { grid-template-columns: 1fr; }
   .calendar-grid { grid-auto-rows: minmax(112px, auto); }
 }
+
+.today-site { margin-top: 16px; }
+.today-count { color: #9aabc5; font-size: 12px; }
+.today-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 0; padding: 0; list-style: none; }
+.today-list a { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 100%; min-height: 44px; padding: 8px 11px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); }
+.today-list a:hover { border-color: #4a5b80; }
+.today-list a:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.today-list .is-tracked a { border-color: #7a6320; background: #251f14; }
+.today-title { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.today-title svg { flex: none; color: #fbbf24; fill: #fbbf24; }
+.today-meta { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px 8px; flex: none; max-width: 48%; color: #c9c6ff; font-size: 12px; }
+.today-meta time, .today-meta > svg { color: #91a1bf; }
+.today-paid { display: inline-flex; align-items: center; gap: 3px; color: #ffdf83; }
+@media (max-width: 1000px) {
+  .today-list { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+  .today-list a { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .today-meta { justify-content: flex-start; max-width: 100%; }
+}

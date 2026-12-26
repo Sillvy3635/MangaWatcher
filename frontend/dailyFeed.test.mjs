@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chapterRanges, dayKey, groupDay } from "./src/dailyFeed.mjs";
+
+const item = (over) => ({ site: "thunder", title: "Other", slug: "other", chapter: "1", url: "https://en-thunderscans.com/other-chapter-1", premium: false, at: "2026-12-27T03:00:00+00:00", ...over });
+
+test("days follow Bangkok midnight and invalid dates match nothing", () => {
+  assert.equal(dayKey("2026-12-26T16:59:59Z"), "2026-12-26");
+  assert.equal(dayKey("2026-12-26T17:00:00Z"), "2026-12-27");
+  assert.equal(dayKey("bad"), "");
+});
+
+test("chapters collapse into ranges", () => {
+  assert.equal(chapterRanges(["488", "486", "487", "490", "109.1"]), "109.1, 486–488, 490");
+});
+
+test("groups one day, puts tracked series first and separates paid chapters", () => {
+  const items = [
+    item({ at: "2026-12-27T05:00:00Z" }),
+    item({ title: "Any’s Name", slug: "any", chapter: "4" }),
+    item({ site: "qi", title: "By Slug", slug: "by-slug", chapter: "7", premium: true }),
+    item({ site: "qi", title: "By Slug", slug: "by-slug", chapter: "5" }),
+    item({ title: "Solo [Novel]", slug: "solo-novel" }),
+    item({ title: "Yesterday", at: "2026-12-26T16:00:00Z" }),
+  ];
+  const manga = [{ id: 1, title: "X", aliases: "Foo|Any's Name", tracked: 1 }, { id: 2, title: "Y", aliases: "", tracked: 1 }, { id: 3, title: "Other", aliases: "", tracked: 0 }];
+  const sources = [{ manga_id: 2, url: "https://qimanga.com/series/by-slug" }, { manga_id: 2, url: "" }];
+  const groups = groupDay(items, "2026-12-27", manga, sources);
+  assert.deepEqual(groups.map((g) => [g.title, g.tracked]), [["Any’s Name", true], ["By Slug", true], ["Other", false], ["Solo [Novel]", false]]);
+  const qi = groups.find((g) => g.site === "qi");
+  assert.deepEqual([qi.free, qi.paid], ["5", "7"]);
+  assert.equal(groups.at(-1).novel, true);
+});

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { authConfig, finishLogin, getSession, requireMutation, startLogin } from './auth.mjs'
 import { applyMutation, toState, validateSnapshot } from './model.mjs'
-import { readSnapshot, storeConfig, writeSnapshot } from './store.mjs'
+import { readDaily, readSnapshot, storeConfig, writeSnapshot } from './store.mjs'
 import handler from '../netlify/functions/api.mjs'
 
 const snapshot = () => ({ schema_version: 2, exported_at: '2026-01-01T00:00:00Z', tables: { manga: [], sources: [], releases: [], translation_tasks: [], logs: [], settings: [{ key: 'refresh_mode', value: 'all' }] } })
@@ -55,6 +55,19 @@ test('GitHub store uses SHA and reports concurrent writes', async () => {
   await assert.rejects(writeSnapshot(config, data, 'stale', async () => Response.json({}, { status: 409 })), error => error.status === 409)
 })
 
+test('daily feed reads its own file, drops unsafe entries and is empty before the first run', async () => {
+  const good = { site: 'qi', title: 'T', slug: 't', chapter: '1', url: 'https://qimanga.com/series/t/chapter-1', premium: true, at: '2026-12-27T00:00:00+00:00', sent: true }
+  const state = { version: 1, started: '2026-12-26T14:00:00+00:00', watermarks: { qi: '2026-12-27T01:00:00+00:00' }, items: {
+    good, script: { ...good, url: 'javascript:alert(1)' }, host: { ...good, url: 'https://evil.test/x' }, site: { ...good, site: 'constructor' }, date: { ...good, at: 'x' }, empty: null } }
+  const reply = body => async url => { assert.match(String(url), /\/contents\/daily-digest\.json/); return Response.json({ encoding: 'base64', content: Buffer.from(JSON.stringify(body)).toString('base64') }) }
+  const feed = await readDaily(env, reply(state))
+  assert.equal(feed.items.length, 1)
+  assert.equal('sent' in feed.items[0], false)
+  assert.equal(feed.checked.qi, state.watermarks.qi)
+  assert.deepEqual((await readDaily(env, async () => Response.json({}, { status: 404 }))).items, [])
+  await assert.rejects(readDaily(env, reply({ version: 2, items: {} })), error => error.status === 502)
+})
+
 test('OAuth state, owner allowlist and CSRF guard', async () => {
   const config = authConfig(env)
   const login = startLogin(new Request(`${env.MW_SITE_ORIGIN}/api/auth/start`), config)
@@ -100,6 +113,7 @@ test('cloud API requires session and CSRF, imports once, reads and mutates priva
   try {
     const unauthorized = await handler(new Request(`${env.MW_SITE_ORIGIN}/api/state`))
     assert.equal(unauthorized.status, 401)
+    assert.equal((await handler(new Request(`${env.MW_SITE_ORIGIN}/api/daily`))).status, 401)
     const login = startLogin(new Request(`${env.MW_SITE_ORIGIN}/api/auth/start`), authConfig(env))
     const state = new URL(login.headers.get('location')).searchParams.get('state')
     const pending = login.headers.get('set-cookie').split(';')[0]

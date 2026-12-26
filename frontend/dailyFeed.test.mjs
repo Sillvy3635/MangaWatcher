@@ -38,6 +38,12 @@ test("Mgeko entries are grouped and starred by series URL", () => {
   assert.deepEqual([group.site, group.free, group.tracked], ["mgeko", "19.2", true]);
 });
 
+test("Asura is starred by series URL even after its link code changes", () => {
+  const items = [item({ site: "asura", title: "Renamed", slug: "half", chapter: "2", premium: true })];
+  const [group] = groupDay(items, "2026-12-27", [{ id: 1, title: "Z", aliases: "", tracked: 1 }], [{ manga_id: 1, url: "https://asurascans.com/comics/half-aaaa1111" }]);
+  assert.deepEqual([group.paid, group.tracked], ["2", true]);
+});
+
 test("new series respect the period, newest first, with tracked and novel flags", () => {
   const items = [item({ title: "Old", at: "2026-12-01T00:00:00Z" }), item({ title: "A [Novel]", at: "2026-12-25T00:00:00Z" }), item({ title: "B", at: "2026-12-26T00:00:00Z" })];
   const rows = listNewSeries(items, Date.parse("2026-12-20T00:00:00Z"), [{ id: 1, title: "B", aliases: "", tracked: 1 }], []);

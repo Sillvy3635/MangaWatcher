@@ -50,6 +50,17 @@ def mgeko_added(*entries):
         f'<span class="desc">A hero 3 years ago</span></a></article>' for title, slug, meta in entries) + '</div>').encode()
 
 
+def asura_page(*entries):
+    """Same embedded data shape as the public /comics page: (title, slug, code, chapter, at, extra)."""
+    def pack(value):
+        return [1, [pack(v) for v in value]] if isinstance(value, list) else [0, {k: pack(v) for k, v in value.items()}] if isinstance(value, dict) else [0] if value is None else [0, value]
+    rows = [{'number': chapter, 'name': str(chapter), 'published_at': at.strftime('%Y-%m-%dT%H:%M:%S.12345Z'), 'comic_name': title, 'comic_slug': slug,
+             'comic_public_url': f'/comics/{slug}-{code}', 'is_premium': False, 'early_access_until': None, **extra} for title, slug, code, chapter, at, extra in entries]
+    props = escape(json.dumps({'chapters': pack(rows), 'mode': [0, 'comics']}), {'"': '&quot;'})
+    return ('<astro-island uid="a" component-url="/_astro/Other.x.js" props="{}"></astro-island>'
+            f'<astro-island uid="b" component-url="/_astro/LatestUpdates.CRR.js" props="{props}" ssr></astro-island>').encode()
+
+
 def snapshot(title='Tracked One', aliases='', tracked=1, url='https://example.com/x'):
     return {'tables': {'manga': [{'id': 1, 'title': title, 'aliases': aliases, 'tracked': tracked}],
                        'sources': [{'id': 1, 'manga_id': 1, 'url': url}]}}
@@ -62,6 +73,7 @@ class World:
         self.feeds = {'thunder': [rss()], 'qi': rss()}
         self.mgeko = [mgeko_updates(('Ancient', 'ancient', 1, '2y ago'))]
         self.added = mgeko_added(('Ancient', 'ancient', 'Ch. 9 &nbsp;&#183;&nbsp; 2 years ago'))
+        self.asura = asura_page(('Ancient', 'ancient', '6e0e08db', 9, datetime(2020, 1, 1, tzinfo=UTC), {}))
         self.fetched, self.broken_pages, self.broken_status = [], (), 404
 
     def request(self, url, method='GET', body=None, token=None, tries=3):
@@ -82,6 +94,8 @@ class World:
             self.posts.append(json.loads(body))
             return 200, b'{"id":"1"}'
         self.fetched.append(url)
+        if url == dd.ASURA_LIST:
+            return (403, b'') if self.asura is None else (200, self.asura)
         if url == dd.MGEKO_ADDED:
             return (403, b'') if self.added is None else (200, self.added)
         if url.startswith(dd.MGEKO_UPDATES):
@@ -262,6 +276,39 @@ class DailyDigestTests(unittest.TestCase):
         for text, expected in (('45s ago', 45), ('12m ago', 720), ('1 hour, 5 minutes ago', 3900), ('2 months ago', 5184000), ('just now', 0)):
             self.assertEqual(dd._age(text).total_seconds(), expected)
         self.assertIsNone(dd._age('Ongoing'))
+
+    def test_asura_early_access_unlocks_and_link_code_changes_without_duplicates(self):
+        world = World()
+        at = BEFORE - timedelta(hours=1)
+        early = {'early_access_until': (at + timedelta(hours=6)).isoformat()}
+        world.asura = asura_page(('Demon’s "Way"', 'demons-way', '6e0e08db', 1, at, early), ('Half', 'half', '6e0e08db', 10.5, at, {}),
+                                 ('Paid', 'paid', '6e0e08db', 7, at, {'is_premium': True}), ('Old', 'old', '6e0e08db', 3, at - timedelta(days=3), {}),
+                                 ('Evil', 'evil', '6e0e08db/../../x', 1, at, {}))
+        world.run(BEFORE)
+        items = {item['title']: item for item in world.state['items'].values()}
+        self.assertEqual({t: (i['chapter'], i['premium']) for t, i in items.items()},
+                         {'Demon’s "Way"': ('1', True), 'Half': ('10.5', False), 'Paid': ('7', True)})
+        self.assertEqual(items['Half']['url'], 'https://asurascans.com/comics/half-6e0e08db/chapter/10.5')
+        world.asura = asura_page(('Demon’s "Way"', 'demons-way', 'aaaa1111', 1, at, early))
+        world.run(AFTER + timedelta(hours=6))
+        for saved in ('items', 'new_series'):
+            demon = [i for i in world.state[saved].values() if i['slug'] == 'demons-way']
+            self.assertEqual([(i['premium'], i['url']) for i in demon], [(False, 'https://asurascans.com/comics/demons-way-aaaa1111/chapter/1')])
+        self.assertEqual(world.posts, [])
+
+    def test_asura_block_or_new_layout_is_reported_without_blocking_others(self):
+        for page in (None, b'<html>Just a moment</html>', b'<astro-island component-url="/_astro/LatestUpdates.x.js" props="{bad">'):
+            world = World()
+            world.asura = page
+            world.feeds['thunder'] = [rss(thunder('A', 'a', 1, BEFORE))]
+            self.assertEqual(set(world.run(BEFORE)['errors']), {'asura'})
+            self.assertEqual(world.fetched.count(dd.ASURA_LIST), 1)
+            world.run(AFTER)
+            self.assertIn('• A', world.text())
+            self.assertNotIn('Asura', world.text())
+
+    def test_only_the_asura_list_may_exceed_the_normal_size_limit(self):
+        self.assertEqual(list(cloud_worker.LARGE_PAGES), ['https://asurascans.com/comics'])
 
     def test_state_saved_before_new_series_existed_is_upgraded(self):
         state = dd.new_state(BEFORE)

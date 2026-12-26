@@ -22,7 +22,7 @@ OAuth callback อยู่บน Netlify และตรวจ GitHub user ID �
 
 GitHub Contents API ใช้ SHA ก่อนเขียนและตอบ 409 เมื่อชนกัน ไฟล์ JSON จำกัด 900 KB เพราะ [Contents API รองรับ base64 ครบเมื่อไฟล์ไม่เกิน 1 MB](https://docs.github.com/en/rest/repos/contents) ใช้ export/import schema 2 ของ local และ commit history สำหรับ rollback หากข้อมูลโตต้องแบ่งไฟล์ก่อน ข้อมูลส่วนตัวไม่เข้า Pages artifact หรือ public repository
 
-Worker ตรึง IP ที่ตรวจว่าเป็น public, ตรวจ TLS ตาม hostname, ไม่ตาม redirect, GET retry/backoff และเขียน batch commit ต่อรอบเมื่อมี source ถึงเวลาตรวจ Thunder/QiManga ใช้แต่ RSS, แชร์ผลฟีดระหว่างเรื่อง และตรวจ URL/ชื่อเรื่องตรงตัว ไม่มีการดึงภาพตอนหรือหลบ paywall/CAPTCHA HTML ใช้เฉพาะหน้ารายการสาธารณะของ Mgeko สำหรับหน้าอัปเดตวันนี้/เรื่องใหม่; Asura ต้องมีสิทธิ์หรือฟีดทางการก่อนเปิด
+Worker ตรึง IP ที่ตรวจว่าเป็น public, ตรวจ TLS ตาม hostname, ไม่ตาม redirect, GET retry/backoff และเขียน batch commit ต่อรอบเมื่อมี source ถึงเวลาตรวจ Thunder/QiManga ใช้แต่ RSS, แชร์ผลฟีดระหว่างเรื่อง และตรวจ URL/ชื่อเรื่องตรงตัว ไม่มีการดึงภาพตอนหรือหลบ paywall/CAPTCHA HTML ใช้เฉพาะหน้ารายการสาธารณะของ Mgeko และ Asura สำหรับหน้าอัปเดตวันนี้/เรื่องใหม่; แหล่งรายเรื่องของ Asura ต้องมีสิทธิ์หรือฟีดทางการก่อนเปิด
 
 Discord: Worker บันทึก release ใหม่ของเรื่องที่ติดตามและ `settings.discord_outbox` ใน private JSON commit เดียวกัน แล้วใช้ Webhook จาก GitHub Actions Secret ส่งข้อความหลัง commit สำเร็จ เมื่อ Discord ตอบ `wait=true` พร้อม message ID จึงลบ release ID ออกจาก outbox ใน commit ถัดไป หากส่งไม่สำเร็จคิวคงอยู่สำหรับรอบถัดไป Secret ไม่ผ่าน Netlify/Pages และไม่อยู่ใน private JSON การยืนยันแบบสองระบบไม่มี transaction ร่วมกัน จึงยังมีช่องว่าง duplicate หาก process หยุดหลังส่งแต่ก่อนบันทึก acknowledgment
 

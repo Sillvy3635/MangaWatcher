@@ -66,6 +66,8 @@ test('daily feed reads its own file, drops unsafe entries and is empty before th
   assert.deepEqual(feed.newSeries, [])
   const launched = await readDaily(env, reply({ ...state, new_series: { a: good, b: { ...good, url: 'https://evil.test/x' } } }))
   assert.deepEqual(launched.newSeries.map(item => item.title), ['T'])
+  const mgeko = { ...good, site: 'mgeko', url: 'https://www.mgeko.cc/reader/en/t-chapter-1-eng-li/' }
+  assert.deepEqual((await readDaily(env, reply({ ...state, items: { mgeko, bad: { ...mgeko, url: 'https://mgeko.cc.evil.test/' } } }))).items.map(item => item.site), ['mgeko'])
   assert.equal(feed.checked.qi, state.watermarks.qi)
   assert.deepEqual((await readDaily(env, async () => Response.json({}, { status: 404 }))).items, [])
   await assert.rejects(readDaily(env, reply({ version: 2, items: {} })), error => error.status === 502)

@@ -1,11 +1,15 @@
 """Daily Discord digest of every chapter in the public Thunder and QiManga feeds.
 
+Mgeko has no feed, so its two public list pages are read instead. It is shown on the web
+pages only and never sent to Discord.
+
 Collected entries live in their own private JSON file, so a digest problem can never
 damage or conflict with the main MangaWatcher snapshot.
 """
 import base64
 from datetime import datetime, time as clock, timedelta, timezone
 from decimal import Decimal
+from html import unescape
 import json
 import re
 import time
@@ -26,7 +30,15 @@ OVERLAP = timedelta(hours=2)
 KEEP_SENT = timedelta(days=3)
 KEEP_NEW_SERIES = timedelta(days=120)
 EMBED_LIMIT = 3800
-SITES = {'thunder': 'Thunder Scans', 'qi': 'QiManga'}
+SITES = {'thunder': 'Thunder Scans', 'qi': 'QiManga', 'mgeko': 'Mgeko'}
+DISCORD_SITES = ('thunder', 'qi')
+MGEKO_HOST = 'www.mgeko.cc'
+MGEKO_UPDATES = f'https://{MGEKO_HOST}/jumbo/manga/'
+MGEKO_ADDED = f'https://{MGEKO_HOST}/browse-comics/?sort=recently_added'
+MAX_MGEKO_PAGES = 5
+# Mgeko only shows relative ages, which are too coarse to place anything older than a day.
+MGEKO_FIRST_READ = timedelta(hours=24)
+AGE_UNITS = {'s': 1, 'm': 60, 'h': 3600, 'd': 86400, 'w': 604800, 'mo': 2592000, 'y': 31536000}
 THAI_MONTHS = ('ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.')
 CHAPTER = re.compile(r'(.+)\b(?:Chapter|Ch\.?)\s*[:#]?\s*(\d+(?:\.\d+)?)(.*)', re.I)
 
@@ -113,6 +125,47 @@ def parse_feed(raw, site, now):
     return result
 
 
+def _age(text):
+    """Turn '12m ago', '23 hours ago' or 'just now' into a timedelta; None if unknown."""
+    text = text.casefold()
+    if 'just now' in text:
+        return timedelta(0)
+    parts = re.findall(r'(\d+)\s*(mo|[smhdwy])[a-z]*', text)
+    if 'ago' not in text or not parts:
+        return None
+    return timedelta(seconds=sum(int(count) * AGE_UNITS[unit] for count, unit in parts))
+
+
+def _mgeko_items(raw, now, block, chapter_pattern):
+    """Read title, chapter, link and age from one Mgeko list; fail loudly if the layout changed."""
+    result = []
+    for part in raw.decode('utf-8', 'replace').split(block)[1:]:
+        series = re.search(r'href="/manga/([\w%.~-]+)/"', part)
+        title = re.search(r'class="[^"]*\bnovel-title\b[^"]*"[^>]*>([^<]+)<', part)
+        chapter = re.search(chapter_pattern, part)
+        # Only the text around the age; descriptions could also contain the word "ago".
+        age = _age(unescape(chapter['age'])) if chapter else None
+        if not series or not title or age is None:
+            continue
+        number = re.match(r'\d+(?:[.-]\d+)?', chapter['number'].strip())
+        path = chapter.groupdict().get('path') or f'/manga/{series[1]}/'
+        result.append({'site': 'mgeko', 'title': ' '.join(unescape(title[1]).split())[:200], 'slug': series[1][:200],
+                       'chapter': normalize(number[0].replace('-', '.')) if number else '',
+                       'url': f'https://{MGEKO_HOST}{path}', 'premium': False,
+                       'at': (now - age).isoformat(timespec='seconds'), 'sent': False})
+    if not result:
+        raise ValueError('อ่านรายการจาก Mgeko ไม่ได้ หน้าเว็บอาจเปลี่ยนรูปแบบ')
+    return result
+
+
+def parse_mgeko_updates(raw, now):
+    return _mgeko_items(raw, now, '<li class="entry', r'(?s)href="(?P<path>/reader/[\w%.~/-]+)">\s*Chapter\s*(?P<number>[^<]*)<.*?class="age">(?:<i[^>]*></i>)?(?P<age>[^<]*)<')
+
+
+def parse_mgeko_added(raw, now):
+    return _mgeko_items(raw, now, '<article class="comic-card', r'>\s*Ch\.\s*(?P<number>\d[\d.-]*)(?P<age>[^<]*)<')
+
+
 def _key(item):
     # A chapter that later becomes free is a separate update from its paid early access.
     return item['url'] + ('|premium' if item['premium'] else '')
@@ -121,16 +174,18 @@ def _key(item):
 def fetch_site(site, since, now, requester, pause):
     """Read back to `since`. Return (items, reached `since`, error on a later page)."""
     items, oldest, missing = [], None, 0
-    pages = MAX_THUNDER_PAGES if site == 'thunder' else 1
+    pages = {'thunder': MAX_THUNDER_PAGES, 'mgeko': MAX_MGEKO_PAGES}.get(site, 1)
     for page in range(1, pages + 1):
         if site == 'qi':
             url = f'https://{QI_HOST}/rss.xml'
+        elif site == 'mgeko':
+            url = MGEKO_UPDATES + ('' if page == 1 else f'?page={page}')
         else:
             url = f'https://{THUNDER_HOST}/feed/' + ('' if page == 1 else f'?paged={page}')
         if page > 1:
             pause(1)
         status, raw = requester(url)
-        if status == 404 and page > 1 and missing + 1 < MAX_MISSING_PAGES:
+        if site == 'thunder' and status == 404 and page > 1 and missing + 1 < MAX_MISSING_PAGES:
             # Thunder answers 404 for a page whose posts are all hidden; later pages still work.
             missing += 1
             continue
@@ -140,7 +195,7 @@ def fetch_site(site, since, now, requester, pause):
                 raise RuntimeError(error)
             return items, False, error
         missing = 0
-        found = parse_feed(raw, site, now)
+        found = parse_mgeko_updates(raw, now) if site == 'mgeko' else parse_feed(raw, site, now)
         items += found
         for item in found:
             oldest = item['at'] if oldest is None or _when(item['at']) < _when(oldest) else oldest
@@ -149,15 +204,32 @@ def fetch_site(site, since, now, requester, pause):
     return items, False, None
 
 
+def _remember(known, item):
+    key = item['site'] + ':' + (_title_key(item['title']) or item['title'])
+    if key not in known or _when(item['at']) < _when(known[key]['at']):
+        known[key] = {name: item[name] for name in ('site', 'title', 'slug', 'chapter', 'url', 'premium', 'at')}
+
+
+def note_mgeko_added(state, now, requester):
+    status, raw = requester(MGEKO_ADDED)
+    if status != 200:
+        raise RuntimeError('รายการเรื่องใหม่ Mgeko HTTP %s' % status)
+    for item in parse_mgeko_added(raw, now):
+        _remember(state.setdefault('new_series', {}), item)
+
+
 def note_new_series(state, items, now):
-    """Remember a series when its opening chapter (0 or 1) appears; later chapters never qualify."""
+    """Remember a series when its opening chapter (0 or 1) appears; later chapters never qualify.
+
+    Mgeko often adds many chapters at once, so its own "recently added" list decides instead.
+    """
     known = state.setdefault('new_series', {})
     for item in items:
+        if item['site'] == 'mgeko':
+            continue
         if not item['chapter'] or chapter_key(item['chapter'])[0] == 0 or Decimal(item['chapter']) > 1:
             continue
-        key = item['site'] + ':' + (_title_key(item['title']) or item['title'])
-        if key not in known or _when(item['at']) < _when(known[key]['at']):
-            known[key] = {name: item[name] for name in ('site', 'title', 'slug', 'chapter', 'url', 'premium', 'at')}
+        _remember(known, item)
     for key, item in list(known.items()):
         if now - _when(item['at']) > KEEP_NEW_SERIES:
             del known[key]
@@ -167,10 +239,17 @@ def collect(state, now, requester, pause=time.sleep):
     """Merge unseen feed entries. One failing site does not block the other."""
     added, errors = 0, {}
     started = _when(state['started'])
+    try:
+        note_mgeko_added(state, now, requester)
+    except Exception as exc:
+        errors['mgeko_added'] = str(exc)[:200]
+    pause(1)
     note_new_series(state, state['items'].values(), now)
     for site in SITES:
         mark = state['watermarks'].get(site)
         since = max(started, _when(mark) - OVERLAP) if mark else started
+        if site == 'mgeko' and not mark:
+            since = max(started, now - MGEKO_FIRST_READ)
         try:
             found, complete, error = fetch_site(site, since, now, requester, pause)
         except Exception as exc:
@@ -186,11 +265,11 @@ def collect(state, now, requester, pause=time.sleep):
             # Keep the old watermark, so the next run reads the missing pages again.
             errors[site] = error
             continue
-        if not complete and site not in state['gaps']:
+        if not complete and site in DISCORD_SITES and site not in state['gaps']:
             state['gaps'].append(site)
         state['watermarks'][site] = now.isoformat(timespec='seconds')
     for key, item in list(state['items'].items()):
-        if item['sent'] and now - _when(item['at']) > KEEP_SENT:
+        if (item['sent'] or item['site'] not in DISCORD_SITES) and now - _when(item['at']) > KEEP_SENT:
             del state['items'][key]
     return added, errors
 
@@ -246,15 +325,15 @@ def digest_lines(items, snapshot):
 
 
 def build_messages(state, snapshot, cutoff, errors):
-    items = [(key, item) for key, item in state['items'].items() if not item['sent'] and _when(item['at']) <= cutoff]
+    items = [(key, item) for key, item in state['items'].items() if item['site'] in DISCORD_SITES and not item['sent'] and _when(item['at']) <= cutoff]
     if not items:
         return []
     rows = digest_lines(items, snapshot)
     local = cutoff.astimezone(BANGKOK)
     title = f'📅 อัปเดตวันที่ {local.day} {THAI_MONTHS[local.month - 1]} {local.year}'
-    counts = ' · '.join(f'{SITES[s]} {sum(site == s for site, _, _ in rows)} เรื่อง' for s in SITES)
+    counts = ' · '.join(f'{SITES[s]} {sum(site == s for site, _, _ in rows)} เรื่อง' for s in DISCORD_SITES)
     intro = [counts + ' · ⭐ = เรื่องที่ติดตาม · 🔒 = ตอนเสียเงิน']
-    unsure = [SITES[site] for site in SITES if site in errors or site in state['gaps']]
+    unsure = [SITES[site] for site in DISCORD_SITES if site in errors or site in state['gaps']]
     if unsure:
         intro.append('⚠️ อ่านฟีดได้ไม่ครบ รายการอาจขาด: ' + ', '.join(unsure))
     chunks, lines, keys, heading = [], intro, [], None
@@ -286,7 +365,7 @@ def run(env, webhook, snapshot, store_url, requester, feed_requester=None, now=N
     result = {'collected': added, 'messages': len(messages)}
     if errors:
         result['errors'] = errors
-    if _when(state['sent_until']) < cutoff and not messages and not errors:
+    if _when(state['sent_until']) < cutoff and not messages and not any(site in errors for site in DISCORD_SITES):
         state['sent_until'] = cutoff.isoformat()
     # Save before sending, so collected entries survive a Discord failure.
     sha = write_state(env, state, sha, store_url, requester)

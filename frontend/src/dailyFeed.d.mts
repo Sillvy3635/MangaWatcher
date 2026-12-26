@@ -1,6 +1,6 @@
 import type { Manga, Source } from "./types";
 
-export type DailySite = "thunder" | "qi";
+export type DailySite = "thunder" | "qi" | "mgeko";
 export type DailyItem = { site: DailySite; title: string; slug: string; chapter: string; url: string; premium: boolean; at: string };
 export type DailyFeed = { started: string | null; checked: Partial<Record<DailySite, string>>; items: DailyItem[]; newSeries?: DailyItem[] };
 export type NewSeries = DailyItem & { key: string; novel: boolean; tracked: boolean };

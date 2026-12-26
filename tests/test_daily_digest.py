@@ -1,0 +1,266 @@
+import base64
+import copy
+import json
+import os
+import re
+import unittest
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+from unittest.mock import patch
+from xml.sax.saxutils import escape
+
+import cloud_worker
+import daily_digest as dd
+
+UTC = timezone.utc
+WEBHOOK = 'https://discord.com/api/webhooks/123456789/DAILY_token-1'
+ENV = {'MW_DATA_OWNER': 'o', 'MW_DATA_REPO': 'r', 'MW_DATA_TOKEN': 't'}
+BEFORE = datetime(2026, 12, 26, 13, 0, tzinfo=UTC)   # 20:00 Bangkok
+AFTER = datetime(2026, 12, 26, 14, 10, tzinfo=UTC)   # 21:10 Bangkok
+
+
+def rss(*entries):
+    return ('<rss><channel><title>site</title>' + ''.join(
+        f'<item><title>{escape(title)}</title><link>{escape(link)}</link><pubDate>{format_datetime(at)}</pubDate></item>'
+        for title, link, at in entries) + '</channel></rss>').encode()
+
+
+def thunder(title, slug, chapter, at):
+    return (f'{title} Chapter {chapter}', f'https://en-thunderscans.com/{slug}-chapter-{chapter}/?utm_source=rss', at)
+
+
+def qi(title, slug, chapter, at, premium=False):
+    return (f'{title} – Chapter {chapter}' + (' (Premium)' if premium else ''), f'https://qimanga.com/series/{slug}/chapter-{chapter}', at)
+
+
+def snapshot(title='Tracked One', aliases='', tracked=1, url='https://example.com/x'):
+    return {'tables': {'manga': [{'id': 1, 'title': title, 'aliases': aliases, 'tracked': tracked}],
+                       'sources': [{'id': 1, 'manga_id': 1, 'url': url}]}}
+
+
+class World:
+    """In-memory private repo, feeds and Discord."""
+    def __init__(self):
+        self.stored, self.version, self.posts, self.fail_post = None, 0, [], None
+        self.feeds = {'thunder': [rss()], 'qi': rss()}
+        self.fetched, self.broken_pages, self.broken_status = [], (), 404
+
+    def request(self, url, method='GET', body=None, token=None, tries=3):
+        if url.startswith('https://api.github.com/'):
+            assert '/contents/daily-digest.json' in url and token == 't'
+            if method == 'GET':
+                if self.stored is None:
+                    return 404, b'{}'
+                return 200, json.dumps({'encoding': 'base64', 'sha': str(self.version), 'content': base64.b64encode(self.stored).decode()}).encode()
+            payload = json.loads(body)
+            if payload.get('sha') != (str(self.version) if self.stored is not None else None):
+                return 409, b'{}'
+            self.stored, self.version = base64.b64decode(payload['content']), self.version + 1
+            return 200, json.dumps({'content': {'sha': str(self.version)}}).encode()
+        if url.startswith('https://discord.com/'):
+            if self.fail_post == len(self.posts) + 1:
+                return 403, b'{}'
+            self.posts.append(json.loads(body))
+            return 200, b'{"id":"1"}'
+        self.fetched.append(url)
+        if 'qimanga.com' in url:
+            return (500, b'') if self.feeds['qi'] is None else (200, self.feeds['qi'])
+        page = int((re.search(r'paged=(\d+)', url) or [0, 1])[1])
+        if page in self.broken_pages:
+            return self.broken_status, b''
+        ancient = rss(thunder('Ancient', 'ancient', 1, datetime(2020, 1, 1, tzinfo=UTC)))
+        return 200, self.feeds['thunder'][page - 1] if page <= len(self.feeds['thunder']) else ancient
+
+    def run(self, now, data=None):
+        return dd.run(ENV, WEBHOOK, data or snapshot(), cloud_worker.store_url, self.request, now=now, pause=lambda _: None)
+
+    @property
+    def state(self):
+        return json.loads(self.stored)
+
+    def text(self):
+        return '\n'.join(post['embeds'][0]['description'] for post in self.posts)
+
+
+class DailyDigestTests(unittest.TestCase):
+    def test_cutoff_is_2100_bangkok(self):
+        self.assertEqual(dd.last_cutoff(datetime(2026, 12, 26, 13, 59, tzinfo=UTC)), datetime(2026, 12, 25, 14, tzinfo=UTC))
+        self.assertEqual(dd.last_cutoff(datetime(2026, 12, 26, 14, 0, tzinfo=UTC)), datetime(2026, 12, 26, 14, tzinfo=UTC))
+
+    def test_all_titles_sent_once_after_cutoff_with_star(self):
+        world = World()
+        at = BEFORE - timedelta(hours=1)
+        world.feeds['thunder'] = [rss(thunder('Other', 'other', 5, at), thunder('Tracked One', 'tracked-one', 7, at - timedelta(hours=1)))]
+        world.feeds['qi'] = rss(qi('Qi Title', 'qi-title', 3, at, premium=True))
+        self.assertEqual(world.run(BEFORE)['messages'], 0)
+        self.assertEqual(world.posts, [])
+        world.run(AFTER)
+        self.assertEqual(len(world.posts), 1)
+        text = world.text()
+        self.assertIn('26 ธ.ค. 2026', world.posts[0]['embeds'][0]['title'])
+        self.assertLess(text.index('⭐ **Tracked One**'), text.index('• Other'))
+        self.assertIn('[ตอน 7](https://en-thunderscans.com/tracked-one-chapter-7)', text)
+        self.assertIn('• Qi Title — [ตอน 🔒 3]', text)
+        self.assertEqual(world.posts[0]['allowed_mentions'], {'parse': []})
+        world.run(AFTER + timedelta(hours=1))
+        self.assertEqual(len(world.posts), 1)
+        self.assertNotIn('DAILY_token', world.stored.decode())
+
+    def test_items_after_cutoff_wait_for_next_day(self):
+        world = World()
+        world.feeds['thunder'] = [rss(thunder('Late', 'late', 1, AFTER - timedelta(minutes=5)), thunder('Early', 'early', 1, BEFORE))]
+        world.run(BEFORE)
+        world.run(AFTER)
+        self.assertIn('Early', world.text())
+        self.assertNotIn('Late', world.text())
+        world.run(AFTER + timedelta(days=1))
+        self.assertEqual(len(world.posts), 2)
+        self.assertIn('Late', world.posts[1]['embeds'][0]['description'])
+        self.assertNotIn('Early', world.posts[1]['embeds'][0]['description'])
+
+    def test_first_run_ignores_older_history_and_empty_day_is_silent(self):
+        world = World()
+        world.feeds['thunder'] = [rss(thunder('Old', 'old', 1, BEFORE - timedelta(days=3)))]
+        world.run(BEFORE)
+        self.assertEqual(world.state['items'], {})
+        world.run(AFTER)
+        self.assertEqual(world.posts, [])
+        self.assertEqual(world.state['sent_until'], dd.last_cutoff(AFTER).isoformat())
+
+    def test_paginates_back_to_watermark_even_over_empty_page(self):
+        world = World()
+        world.feeds['thunder'] = [rss(thunder('A', 'a', 9, BEFORE)), rss(), rss(thunder('B', 'b', 2, BEFORE - timedelta(hours=5))),
+                                  rss(thunder('C', 'c', 1, BEFORE - timedelta(days=2))), rss()]
+        world.run(BEFORE)
+        self.assertEqual({item['title'] for item in world.state['items'].values()}, {'A', 'B'})
+        self.assertNotIn('https://en-thunderscans.com/feed/?paged=5', world.fetched)
+        world.fetched.clear()
+        world.run(BEFORE + timedelta(minutes=30))
+        self.assertIn('https://en-thunderscans.com/feed/?paged=3', world.fetched)
+        self.assertNotIn('https://en-thunderscans.com/feed/?paged=4', world.fetched)
+
+    def test_temporary_error_on_later_page_is_retried(self):
+        world = World()
+        world.feeds['thunder'] = [rss(thunder('A', 'a', 1, BEFORE)), rss(thunder('B', 'b', 1, BEFORE - timedelta(hours=9)))]
+        world.broken_pages, world.broken_status = (2,), 500
+        self.assertIn('thunder', world.run(BEFORE)['errors'])
+        self.assertEqual({item['title'] for item in world.state['items'].values()}, {'A'})
+        self.assertNotIn('thunder', world.state['watermarks'])
+        world.broken_pages = ()
+        world.run(BEFORE + timedelta(minutes=30))
+        self.assertEqual({item['title'] for item in world.state['items'].values()}, {'A', 'B'})
+
+    def test_hidden_page_is_skipped_but_a_run_of_404_is_an_error(self):
+        world = World()
+        world.feeds['thunder'] = [rss(thunder('A', 'a', 1, BEFORE)), rss(), rss(thunder('B', 'b', 1, BEFORE - timedelta(hours=9)))]
+        world.broken_pages = (2,)
+        self.assertNotIn('errors', world.run(BEFORE))
+        self.assertEqual({item['title'] for item in world.state['items'].values()}, {'A', 'B'})
+        world = World()
+        world.feeds['thunder'] = [rss(thunder('A', 'a', 1, BEFORE))]
+        world.broken_pages = (2, 3, 4)
+        self.assertIn('thunder', world.run(BEFORE)['errors'])
+        self.assertNotIn('https://en-thunderscans.com/feed/?paged=5', world.fetched)
+
+    def test_page_limit_is_reported_as_gap(self):
+        world = World()
+        world.feeds['thunder'] = [rss(thunder('A', 'a', n, BEFORE)) for n in range(1, dd.MAX_THUNDER_PAGES + 5)]
+        world.run(BEFORE)
+        world.run(AFTER)
+        self.assertIn('⚠️', world.text())
+        self.assertEqual(world.state['gaps'], [])
+
+    def test_one_site_failing_does_not_block_other(self):
+        world = World()
+        world.feeds['thunder'] = [rss(thunder('A', 'a', 1, BEFORE))]
+        world.feeds['qi'] = None
+        self.assertIn('qi', world.run(BEFORE)['errors'])
+        self.assertNotIn('qi', world.state['watermarks'])
+        world.run(AFTER)
+        self.assertIn('• A', world.text())
+        self.assertIn('⚠️ อ่านฟีดได้ไม่ครบ รายการอาจขาด: QiManga', world.text())
+
+    def test_long_digest_splits_and_resumes_after_failed_post(self):
+        world = World()
+        titles = [f'Series {n} ' + 'x' * 80 for n in range(60)]
+        world.feeds['thunder'] = [rss(*[thunder(title, f's{n}', 1, BEFORE) for n, title in enumerate(titles)])]
+        world.run(BEFORE)
+        world.fail_post = 2
+        with self.assertRaisesRegex(RuntimeError, 'HTTP 403'):
+            world.run(AFTER)
+        self.assertEqual(len(world.posts), 1)
+        world.fail_post = None
+        world.run(AFTER + timedelta(minutes=20))
+        self.assertGreater(len(world.posts), 2)
+        text = world.text()
+        for title in titles:
+            self.assertEqual(text.count(title), 1)
+        for post in world.posts:
+            self.assertLessEqual(len(post['embeds'][0]['description']), 4096)
+
+    def test_star_by_alias_or_source_slug_only_when_tracked(self):
+        item = dict(site='qi', title='Any’s Name', slug='some-slug', chapter='1', url='https://qimanga.com/series/some-slug/chapter-1',
+                    premium=False, at=BEFORE.isoformat(), sent=False)
+        def line(data):
+            return dd.digest_lines([('k', item)], data)[0][1]
+        self.assertIn('⭐', line(snapshot('X', "Foo|Any's Name")))
+        self.assertIn('⭐', line(snapshot('X', url='https://qimanga.com/series/some-slug')))
+        self.assertNotIn('⭐', line(snapshot('X', url='https://en-thunderscans.com/comics/some-slug/')))
+        self.assertNotIn('⭐', line(snapshot("Any's Name", tracked=0)))
+
+    def test_ranges_and_premium_then_free(self):
+        self.assertEqual(dd.chapter_ranges(['488', '486', '487', '490', '109.1']), '109.1, 486–488, 490')
+        free, paid = dd.parse_feed(rss(qi('T', 't', 4, BEFORE), qi('T', 't', 4, BEFORE, premium=True)), 'qi', BEFORE)
+        self.assertNotEqual(dd._key(free), dd._key(paid))
+
+    def test_parser_real_world_shapes_and_untrusted_links(self):
+        items = dd.parse_feed(rss(
+            ('Solo [Novel] Chapter 488', 'https://en-thunderscans.com/solo-novel-chapter-488/', BEFORE),
+            ('Hell ~Mode~ Chapter 109.1', 'https://en-thunderscans.com/hell-chapter-109-1/', BEFORE),
+            ('Site notice', 'https://en-thunderscans.com/notice/', BEFORE),
+            ('Evil Chapter 1', 'https://evil.test/evil-chapter-1/', BEFORE),
+            ('Evil Chapter 2', 'https://en-thunderscans.com/a)[x](b/', BEFORE)), 'thunder', BEFORE)
+        self.assertEqual([(i['title'], i['chapter'], i['slug']) for i in items],
+                         [('Solo [Novel]', '488', 'solo-novel'), ('Hell ~Mode~', '109.1', 'hell'), ('Site notice', '', 'notice')])
+        self.assertIn(r'Solo \[Novel\]', dd.digest_lines([('k', items[0])], snapshot())[0][1])
+        with self.assertRaises(ValueError):
+            dd.parse_feed(b'<!DOCTYPE x><rss/>', 'qi', BEFORE)
+
+
+class WorkerIntegrationTests(unittest.TestCase):
+    def invoke(self, env, digest):
+        with patch.dict(os.environ, env, clear=True), \
+             patch.object(cloud_worker, 'read_store', return_value=(snapshot(), 'sha')), \
+             patch.object(cloud_worker, 'process_snapshot', return_value={'checked': 1, 'new': 0}), \
+             patch.object(cloud_worker, 'write_store') as write, \
+             patch.object(cloud_worker, 'run_digest', digest), patch('builtins.print') as output:
+            try:
+                cloud_worker.main()
+                code = 0
+            except SystemExit as exc:
+                code = exc.code
+        return code, write.call_count, output.call_args.args[0]
+
+    def test_disabled_without_secret(self):
+        def never(*_):
+            raise AssertionError('digest must not run')
+        code, writes, text = self.invoke({}, never)
+        self.assertEqual((code, writes), (0, 1))
+        self.assertNotIn('daily_digest', text)
+
+    def test_failure_is_visible_after_main_data_is_saved(self):
+        def broken(*_):
+            raise RuntimeError('boom')
+        code, writes, text = self.invoke({'MW_DISCORD_DAILY_WEBHOOK_URL': WEBHOOK}, broken)
+        self.assertEqual((code, writes), (1, 1))
+        self.assertIn('boom', text)
+        self.assertNotIn('DAILY_token', text)
+
+    def test_daily_test_requires_valid_secret(self):
+        with patch.dict(os.environ, {'MW_DISCORD_DAILY_TEST': 'true'}, clear=True):
+            with self.assertRaisesRegex(ValueError, 'MW_DISCORD_DAILY_WEBHOOK_URL'):
+                cloud_worker.main()
+
+
+if __name__ == '__main__':
+    unittest.main()

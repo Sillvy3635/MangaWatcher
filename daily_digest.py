@@ -1,0 +1,286 @@
+"""Daily Discord digest of every chapter in the public Thunder and QiManga feeds.
+
+Collected entries live in their own private JSON file, so a digest problem can never
+damage or conflict with the main MangaWatcher snapshot.
+"""
+import base64
+from datetime import datetime, time as clock, timedelta, timezone
+from decimal import Decimal
+import json
+import re
+import time
+from urllib.parse import quote, urlparse
+import xml.etree.ElementTree as ET
+
+from discord_notify import post_message
+from server import date_iso, normalize
+from site_feeds import QI_HOST, THUNDER_HOST, _title_key
+
+BANGKOK = timezone(timedelta(hours=7))
+CUTOFF_HOUR = 21
+STATE_PATH = 'daily-digest.json'
+MAX_BYTES = 900_000
+MAX_THUNDER_PAGES = 40
+MAX_MISSING_PAGES = 3
+OVERLAP = timedelta(hours=2)
+KEEP_SENT = timedelta(days=3)
+EMBED_LIMIT = 3800
+SITES = {'thunder': 'Thunder Scans', 'qi': 'QiManga'}
+THAI_MONTHS = ('ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.')
+CHAPTER = re.compile(r'(.+)\b(?:Chapter|Ch\.?)\s*[:#]?\s*(\d+(?:\.\d+)?)(.*)', re.I)
+
+
+def last_cutoff(now):
+    local = now.astimezone(BANGKOK)
+    cutoff = datetime.combine(local.date(), clock(CUTOFF_HOUR), BANGKOK)
+    return (cutoff if cutoff <= local else cutoff - timedelta(days=1)).astimezone(timezone.utc)
+
+
+def _when(value):
+    return datetime.fromisoformat(value)
+
+
+def new_state(now):
+    return {'version': 1, 'started': last_cutoff(now).isoformat(), 'sent_until': last_cutoff(now).isoformat(),
+            'watermarks': {}, 'gaps': [], 'items': {}}
+
+
+def _endpoint(env, store_url):
+    return store_url({**env, 'MW_DATA_PATH': env.get('MW_DIGEST_PATH') or STATE_PATH})
+
+
+def read_state(env, now, store_url, requester):
+    base, branch = _endpoint(env, store_url)
+    status, raw = requester(base + '?ref=' + quote(branch), token=env['MW_DATA_TOKEN'])
+    if status == 404:
+        return new_state(now), None
+    if status != 200:
+        raise RuntimeError('อ่านข้อมูลสรุปรายวันไม่สำเร็จ (HTTP %s)' % status)
+    file = json.loads(raw)
+    if file.get('encoding') != 'base64' or not file.get('sha'):
+        raise ValueError('ไฟล์สรุปรายวันไม่ถูกต้องหรือใหญ่เกินขนาด')
+    state = json.loads(base64.b64decode(file['content']))
+    if (not isinstance(state, dict) or state.get('version') != 1 or not isinstance(state.get('items'), dict)
+            or not isinstance(state.get('watermarks'), dict) or not isinstance(state.get('gaps'), list)):
+        raise ValueError('ไฟล์สรุปรายวันไม่ถูกต้อง')
+    return state, file['sha']
+
+
+def write_state(env, state, sha, store_url, requester):
+    base, branch = _endpoint(env, store_url)
+    content = json.dumps(state, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    if len(content) > MAX_BYTES:
+        raise ValueError('ไฟล์สรุปรายวันใหญ่เกิน 900 KB')
+    payload = {'message': 'MangaWatcher: daily digest state', 'branch': branch,
+               'content': base64.b64encode(content).decode('ascii')}
+    if sha:
+        payload['sha'] = sha
+    status, raw = requester(base, method='PUT', body=json.dumps(payload).encode('utf-8'), token=env['MW_DATA_TOKEN'], tries=1)
+    if status not in (200, 201):
+        raise RuntimeError('บันทึกข้อมูลสรุปรายวันไม่สำเร็จ (HTTP %s)' % status)
+    return json.loads(raw)['content']['sha']
+
+
+def parse_feed(raw, site, now):
+    """Return every chapter entry on the expected host; no title filtering."""
+    if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():
+        raise ValueError('ไม่รองรับ XML DTD/entities')
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        raise ValueError('ฟีด XML ไม่ถูกต้อง') from exc
+    if root.tag != 'rss':
+        raise ValueError('ไม่ใช่ RSS feed')
+    host = THUNDER_HOST if site == 'thunder' else QI_HOST
+    result = []
+    for node in root.iter('item'):
+        full = ' '.join((node.findtext('title') or '').split())
+        link = urlparse((node.findtext('link') or '').strip())
+        if not full or link.scheme != 'https' or link.netloc != host or re.search(r'[\s()<>\\]', link.path):
+            continue
+        match = CHAPTER.fullmatch(full)
+        title = match[1].rstrip(' –—:-') if match else full
+        path = link.path.rstrip('/')
+        if site == 'thunder':
+            slug = re.sub(r'-chapter-[^/]*$', '', path).strip('/')
+        else:
+            slug = path.split('/')[2] if path.startswith('/series/') else ''
+        published = date_iso(node.findtext('pubDate')) or now.isoformat(timespec='seconds')
+        result.append({'site': site, 'title': (title or full)[:200], 'slug': slug[:200],
+                       'chapter': normalize(match[2]) if match else '', 'url': 'https://' + host + path,
+                       'premium': '(premium)' in full.casefold(), 'at': published, 'sent': False})
+    return result
+
+
+def _key(item):
+    # A chapter that later becomes free is a separate update from its paid early access.
+    return item['url'] + ('|premium' if item['premium'] else '')
+
+
+def fetch_site(site, since, now, requester, pause):
+    """Read back to `since`. Return (items, reached `since`, error on a later page)."""
+    items, oldest, missing = [], None, 0
+    pages = MAX_THUNDER_PAGES if site == 'thunder' else 1
+    for page in range(1, pages + 1):
+        if site == 'qi':
+            url = f'https://{QI_HOST}/rss.xml'
+        else:
+            url = f'https://{THUNDER_HOST}/feed/' + ('' if page == 1 else f'?paged={page}')
+        if page > 1:
+            pause(1)
+        status, raw = requester(url)
+        if status == 404 and page > 1 and missing + 1 < MAX_MISSING_PAGES:
+            # Thunder answers 404 for a page whose posts are all hidden; later pages still work.
+            missing += 1
+            continue
+        if status != 200:
+            error = 'ฟีด %s HTTP %s' % (SITES[site], status)
+            if page == 1:
+                raise RuntimeError(error)
+            return items, False, error
+        missing = 0
+        found = parse_feed(raw, site, now)
+        items += found
+        for item in found:
+            oldest = item['at'] if oldest is None or _when(item['at']) < _when(oldest) else oldest
+        if oldest and _when(oldest) <= since:
+            return items, True, None
+    return items, False, None
+
+
+def collect(state, now, requester, pause=time.sleep):
+    """Merge unseen feed entries. One failing site does not block the other."""
+    added, errors = 0, {}
+    started = _when(state['started'])
+    for site in SITES:
+        mark = state['watermarks'].get(site)
+        since = max(started, _when(mark) - OVERLAP) if mark else started
+        try:
+            found, complete, error = fetch_site(site, since, now, requester, pause)
+        except Exception as exc:
+            errors[site] = str(exc)[:200]
+            continue
+        for item in found:
+            key = _key(item)
+            if _when(item['at']) > since and key not in state['items']:
+                state['items'][key] = item
+                added += 1
+        if error:
+            # Keep the old watermark, so the next run reads the missing pages again.
+            errors[site] = error
+            continue
+        if not complete and site not in state['gaps']:
+            state['gaps'].append(site)
+        state['watermarks'][site] = now.isoformat(timespec='seconds')
+    for key, item in list(state['items'].items()):
+        if item['sent'] and now - _when(item['at']) > KEEP_SENT:
+            del state['items'][key]
+    return added, errors
+
+
+def tracked_index(snapshot):
+    tables = snapshot['tables']
+    tracked = {row['id']: row for row in tables['manga'] if row['tracked']}
+    names = {_title_key(name) for row in tracked.values()
+             for name in (row['title'] + '|' + (row.get('aliases') or '')).split('|') if _title_key(name)}
+    slugs = set()
+    for source in tables['sources']:
+        parsed = urlparse(source['url'])
+        site = {THUNDER_HOST: 'thunder', QI_HOST: 'qi'}.get(parsed.hostname)
+        if site and source['manga_id'] in tracked:
+            slugs.add((site, parsed.path.rstrip('/').split('/')[-1]))
+    return names, slugs
+
+
+def _escape(value):
+    return re.sub(r'([\\*_~`|\[\]()<>#])', r'\\\1', value)
+
+
+def chapter_ranges(chapters):
+    """Collapse consecutive whole chapters: 486, 487, 488 -> 486–488."""
+    ordered = sorted(set(chapters), key=Decimal)
+    runs = []
+    for value in ordered:
+        if runs and '.' not in value and '.' not in runs[-1][1] and Decimal(value) == Decimal(runs[-1][1]) + 1:
+            runs[-1][1] = value
+        else:
+            runs.append([value, value])
+    return ', '.join(a if a == b else f'{a}–{b}' for a, b in runs)
+
+
+def digest_lines(items, snapshot):
+    """Return (site, line, keys): tracked series first, then the newest updates."""
+    names, slugs = tracked_index(snapshot)
+    groups = {}
+    for key, item in items:
+        groups.setdefault((item['site'], _title_key(item['title']) or item['title']), []).append((key, item))
+    rows = []
+    for (site, name), members in groups.items():
+        star = name in names or any((site, item['slug']) in slugs for _, item in members)
+        newest = max((item for _, item in members), key=lambda item: (_when(item['at']), Decimal(item['chapter'] or 0)))
+        free = [item['chapter'] for _, item in members if item['chapter'] and not item['premium']]
+        paid = [item['chapter'] for _, item in members if item['chapter'] and item['premium'] and item['chapter'] not in free]
+        parts = ([chapter_ranges(free)] if free else []) + (['🔒 ' + chapter_ranges(paid)] if paid else [])
+        label = 'ตอน ' + ', '.join(parts) if parts else 'อัปเดต'
+        title = _escape(newest['title'])
+        line = ('⭐ **' + title + '**' if star else '• ' + title) + f" — [{label[:200]}]({newest['url']})"
+        rows.append((list(SITES).index(site), not star, -_when(newest['at']).timestamp(), site, line, [key for key, _ in members]))
+    return [(site, line, keys) for *_, site, line, keys in sorted(rows, key=lambda row: row[:3])]
+
+
+def build_messages(state, snapshot, cutoff, errors):
+    items = [(key, item) for key, item in state['items'].items() if not item['sent'] and _when(item['at']) <= cutoff]
+    if not items:
+        return []
+    rows = digest_lines(items, snapshot)
+    local = cutoff.astimezone(BANGKOK)
+    title = f'📅 อัปเดตวันที่ {local.day} {THAI_MONTHS[local.month - 1]} {local.year}'
+    counts = ' · '.join(f'{SITES[s]} {sum(site == s for site, _, _ in rows)} เรื่อง' for s in SITES)
+    intro = [counts + ' · ⭐ = เรื่องที่ติดตาม · 🔒 = ตอนเสียเงิน']
+    unsure = [SITES[site] for site in SITES if site in errors or site in state['gaps']]
+    if unsure:
+        intro.append('⚠️ อ่านฟีดได้ไม่ครบ รายการอาจขาด: ' + ', '.join(unsure))
+    chunks, lines, keys, heading = [], intro, [], None
+    for site, line, members in rows:
+        extra = [] if site == heading else ['', f'__**{SITES[site]}**__']
+        if len('\n'.join(lines + extra + [line])) > EMBED_LIMIT:
+            chunks.append((lines, keys))
+            lines, keys, extra = [], [], [f'__**{SITES[site]}**__']
+        lines = lines + extra + [line]
+        keys = keys + members
+        heading = site
+    chunks.append((lines, keys))
+    total = len(chunks)
+    return [({'title': title + (f' ({n}/{total})' if total > 1 else ''), 'description': '\n'.join(text), 'color': 3447003}, used)
+            for n, (text, used) in enumerate(chunks, 1)]
+
+
+def run(env, webhook, snapshot, store_url, requester, feed_requester=None, now=None, pause=time.sleep):
+    """Collect on every run; send once after each 21:00 Bangkok cutoff.
+
+    Each message is acknowledged separately, so a failed send resumes with what is left.
+    A crash between a send and its acknowledgement can repeat that one message.
+    """
+    now = now or datetime.now(timezone.utc)
+    state, sha = read_state(env, now, store_url, requester)
+    added, errors = collect(state, now, feed_requester or requester, pause)
+    cutoff = last_cutoff(now)
+    messages = build_messages(state, snapshot, cutoff, errors) if _when(state['sent_until']) < cutoff else []
+    result = {'collected': added, 'messages': len(messages)}
+    if errors:
+        result['errors'] = errors
+    if _when(state['sent_until']) < cutoff and not messages and not errors:
+        state['sent_until'] = cutoff.isoformat()
+    # Save before sending, so collected entries survive a Discord failure.
+    sha = write_state(env, state, sha, store_url, requester)
+    for number, (embed, keys) in enumerate(messages, 1):
+        post_message(webhook, '', requester, pause, embeds=[embed])
+        for key in keys:
+            state['items'][key]['sent'] = True
+        if number == len(messages):
+            state['sent_until'] = cutoff.isoformat()
+            state['gaps'] = []
+        sha = write_state(env, state, sha, store_url, requester)
+        if number < len(messages):
+            pause(1)
+    return result

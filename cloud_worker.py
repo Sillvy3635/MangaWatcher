@@ -15,6 +15,7 @@ from server import chapter_key, dex_id, dex_parse, rss_parse, select_feed_update
 from site_feeds import feed_urls, parse_site_feed
 from discord_notify import deliver_pending, enqueue, post_message, webhook_endpoint
 from notifier_bridge import read_notifier, candidate
+import daily_digest
 
 MAX_BYTES = 900_000
 USER_AGENT = 'MangaWatcher-cloud/0.1 (personal metadata tracker)'
@@ -170,7 +171,7 @@ def check_source(source, manga, requester):
     raise ValueError('ยังไม่มี adapter สำหรับแหล่งนี้')
 
 
-def process_snapshot(snapshot, requester=request_bytes, current=None, notify_enabled=False, notifier_loader=None):
+def process_snapshot(snapshot, requester=request_bytes, current=None, notify_enabled=False, notifier_loader=None, feed_cache=None):
     current = current or datetime.now(timezone.utc)
     tables = snapshot['tables']
     manga_by_id = {row['id']: row for row in tables['manga']}
@@ -180,7 +181,7 @@ def process_snapshot(snapshot, requester=request_bytes, current=None, notify_ena
     next_log = max((row['id'] for row in tables['logs']), default=0) + 1
     checked = added = 0
     notify_ids = []
-    feed_cache = {}
+    feed_cache = {} if feed_cache is None else feed_cache
     notifier_snapshot = None
     notifier_error = None
     def cached_request(endpoint):
@@ -254,8 +255,24 @@ def process_snapshot(snapshot, requester=request_bytes, current=None, notify_ena
     return {'checked': checked, 'new': added}
 
 
+def run_digest(env, webhook, snapshot, feed_cache):
+    def feed_request(endpoint):
+        # Reuse feed pages the metadata check already fetched in this run.
+        if endpoint not in feed_cache:
+            feed_cache[endpoint] = request_bytes(endpoint)
+        return feed_cache[endpoint]
+    return daily_digest.run(env, webhook, snapshot, store_url, request_bytes, feed_request)
+
+
 def main():
     env = os.environ
+    daily_webhook = env.get('MW_DISCORD_DAILY_WEBHOOK_URL', '').strip()
+    test_daily = env.get('MW_DISCORD_DAILY_TEST', '').lower() == 'true'
+    if test_daily:
+        try:
+            webhook_endpoint(daily_webhook)
+        except ValueError:
+            raise ValueError('MW_DISCORD_DAILY_WEBHOOK_URL ยังไม่ได้ตั้งหรือไม่ถูกต้องใน GitHub Actions Secrets') from None
     webhook = env.get('MW_DISCORD_WEBHOOK_URL', '').strip()
     test_discord = env.get('MW_DISCORD_TEST', '').lower() == 'true'
     if test_discord and not webhook:
@@ -269,7 +286,8 @@ def main():
             if test_discord:
                 raise ValueError('Discord Webhook URL ไม่ถูกต้อง: ใส่ URL อย่างเดียวจาก Server Settings > Integrations > Webhooks') from None
     snapshot, sha = read_store(env)
-    result = process_snapshot(snapshot, notify_enabled=bool(webhook), notifier_loader=lambda: read_notifier(env, request_bytes))
+    feed_cache = {}
+    result = process_snapshot(snapshot, notify_enabled=bool(webhook), notifier_loader=lambda: read_notifier(env, request_bytes), feed_cache=feed_cache)
     if result['checked']:
         write_store(env, snapshot, sha)
     if webhook_valid:
@@ -279,7 +297,21 @@ def main():
     if test_discord:
         post_message(webhook, '🧪 MangaWatcher: ทดสอบการเชื่อมต่อ Discord สำเร็จ (ไม่มีข้อมูลตอนจำลอง)', request_bytes)
         result['discord_test'] = 'sent'
+    if test_daily:
+        post_message(daily_webhook, '🧪 MangaWatcher: ทดสอบช่องสรุปรายวันสำเร็จ (ไม่มีข้อมูลตอนจำลอง)', request_bytes)
+        result['daily_test'] = 'sent'
+    digest_failed = False
+    if daily_webhook:
+        try:
+            webhook_endpoint(daily_webhook)
+            result['daily_digest'] = run_digest(env, daily_webhook, snapshot, feed_cache)
+        except Exception as exc:
+            # Everything above is already saved; report the digest and mark the run failed.
+            digest_failed = True
+            result['daily_digest'] = {'error': str(exc)[:300]}
     print(json.dumps(result))
+    if digest_failed:
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':

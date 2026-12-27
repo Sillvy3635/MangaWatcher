@@ -1,7 +1,7 @@
 const TABLES = ['manga', 'sources', 'releases', 'translation_tasks', 'logs', 'settings']
 const STAGES = new Set(['RAW', 'OCR', 'TRANSLATE', 'PROOFREAD', 'LETTERING', 'PUBLISHER', 'PUBLISHED'])
 const LANGS = new Set(['RAW', 'ENG', 'TH', 'ALL'])
-const KINDS = new Set(['mangadex', 'rss', 'manual', 'site_feed', 'notifier'])
+const KINDS = new Set(['mangadex', 'rss', 'manual', 'site_feed', 'daily_list', 'notifier'])
 const date = () => new Date().toISOString()
 const fail = (message, status = 400) => { const error = new Error(message); error.status = status; throw error }
 const text = (value, max = 1000) => typeof value === 'string' ? value.trim().slice(0, max) : ''
@@ -23,6 +23,9 @@ const sourceIdentity = value => {
     const match = /^\/title\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/.*)?$/i.exec(path)
     if (match) return 'https://mangadex.org/title/' + match[1].toLowerCase()
   }
+  // Asura appends a code to its series URLs and changes it from time to time.
+  if (host === 'asurascans.com' && !p.search && !p.hash && !p.port) return 'https://' + host + path.replace(/^(\/comics\/[^/]+)-[0-9a-f]{8}$/, '$1')
+  if (host === 'mgeko.cc' && !p.search && !p.hash && !p.port) return 'https://www.mgeko.cc' + path
   if (['en-thunderscans.com', 'qimanga.com', 'vortexscans.org', 'page.kakao.com'].includes(host) && !p.search && !p.hash && !p.port) return 'https://' + host + path
   return p.href.replace(/\/$/, '')
 }
@@ -41,8 +44,26 @@ const quickAddInfo = value => {
   const canonical = sourceIdentity(value), p = new URL(canonical)
   if (p.hostname === 'mangadex.org' && /^\/title\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(p.pathname)) return { name: 'MangaDex', kind: 'mangadex', lang: 'ENG', url: canonical }
   if (p.hostname === 'en-thunderscans.com' && /^\/comics\/[a-z0-9-]+$/.test(p.pathname)) return { name: 'Thunder Scans', kind: 'site_feed', lang: 'ENG', url: canonical }
-  if (p.hostname === 'qimanga.com' && /^\/series\/[a-z0-9-]+$/.test(p.pathname)) return { name: 'QiManga', kind: 'site_feed', lang: 'ENG', url: canonical }
+  if (p.hostname === 'qimanga.com' && /^\/series\/[a-z0-9'-]+$/.test(p.pathname)) return { name: 'QiManga', kind: 'site_feed', lang: 'ENG', url: canonical }
+  if (p.hostname === 'asurascans.com' && /^\/comics\/[a-z0-9-]+$/.test(p.pathname)) return { name: 'Asura Scans', kind: 'daily_list', lang: 'ENG', url: canonical }
+  if (p.hostname === 'www.mgeko.cc' && /^\/manga\/[\w.~-]+$/.test(p.pathname)) return { name: 'Mgeko', kind: 'daily_list', lang: 'ENG', url: canonical }
   return { name: p.hostname, kind: 'manual', lang: p.hostname === 'page.kakao.com' ? 'RAW' : 'ENG', url: canonical }
+}
+// Series pages for the sites shown on the Today and New series pages.
+const FOLLOW_URLS = {
+  thunder: slug => 'https://en-thunderscans.com/comics/' + slug,
+  qi: slug => 'https://qimanga.com/series/' + slug,
+  mgeko: slug => 'https://www.mgeko.cc/manga/' + slug,
+  asura: slug => 'https://asurascans.com/comics/' + slug,
+  mangadex: slug => 'https://mangadex.org/title/' + slug,
+}
+const addSeries = (t, title, info) => {
+  // Exact-title matches are not enough to silently merge different works.
+  const manga_id = nextId(t.manga)
+  t.manga.push({ id: manga_id, title, aliases: '', raw_done: '', eng_done: '', th_done: '', translated: '', tracked: 1 })
+  t.sources.push({ id: nextId(t.sources), manga_id, ...info, interval: 60,
+    enabled: info.kind === 'manual' ? 0 : 1, checked: null,
+    status: info.kind === 'manual' ? 'ยังไม่รองรับตรวจอัตโนมัติ' : 'รอตรวจรอบแรก' })
 }
 const metadataUrl = value => {
   if (typeof value !== 'string' || value.length > 2000) return false
@@ -171,12 +192,30 @@ export function applyMutation(snapshot, action, payload) {
     } else {
       const title = text(payload.title)
       if (!title) fail('กรุณายืนยันชื่อเรื่อง')
-      // Exact-title matches are not enough to silently merge different works.
-      const manga_id = nextId(t.manga)
-      t.manga.push({ id: manga_id, title, aliases: '', raw_done: '', eng_done: '', th_done: '', translated: '', tracked: 1 })
-      t.sources.push({ id: nextId(t.sources), manga_id, ...info, interval: 60,
-        enabled: info.kind === 'manual' ? 0 : 1, checked: null,
-        status: info.kind === 'manual' ? 'ยังไม่รองรับตรวจอัตโนมัติ' : 'รอตรวจรอบแรก' })
+      addSeries(t, title, info)
+    }
+  } else if (action === 'follow') {
+    const slug = text(payload.slug, 200), title = text(payload.title, 200)
+    if (!Object.hasOwn(FOLLOW_URLS, payload.site) || !/^[\w.~'-]+$/.test(slug) || typeof payload.on !== 'boolean') fail('ข้อมูลเรื่องที่ติดตามไม่ถูกต้อง')
+    const info = quickAddInfo(FOLLOW_URLS[payload.site](slug))
+    if (info.kind === 'manual') fail('ติดตามเรื่องนี้อัตโนมัติไม่ได้')
+    const matches = t.sources.filter(row => sourceIdentity(row.url) === info.url)
+    if (matches.length > 1) fail('พบ URL นี้หลายแหล่ง กรุณาจัดการในหน้าเว็บไซต์ต้นทาง', 409)
+    const [source] = matches, parent = source && t.manga.find(row => row.id === source.manga_id)
+    if (payload.on) {
+      if (!source) {
+        if (!title) fail('ไม่พบชื่อเรื่อง')
+        addSeries(t, title, info)
+      } else {
+        parent.tracked = 1
+        // A null check date makes the next check a baseline, so old chapters are not announced.
+        if (source.kind === 'manual') Object.assign(source, { kind: info.kind, lang: info.lang, enabled: 1, checked: null, status: 'รอตรวจรอบแรก' })
+        else if (!source.enabled) Object.assign(source, { enabled: 1, checked: null, status: 'รอตรวจใหม่' })
+      }
+    } else if (source) {
+      source.enabled = 0
+      // Keep tracking the series when another site is still being checked for it.
+      if (!t.sources.some(row => row.manga_id === parent.id && row.enabled && row.kind !== 'manual')) parent.tracked = 0
     }
   } else if (action === 'manga') {
     const title = text(payload.title)
@@ -195,7 +234,8 @@ export function applyMutation(snapshot, action, payload) {
     const kind = text(payload.kind), lang = text(payload.lang), name = text(payload.name), sourceUrl = url(payload.url)
     if (!KINDS.has(kind) || !LANGS.has(lang) || (lang === 'ALL' && kind !== 'mangadex') || !name) fail('ชนิด ภาษา หรือชื่อเว็บไซต์ไม่ถูกต้อง')
     if (kind === 'mangadex' && !/^https:\/\/(www\.)?mangadex\.org\/title\/[0-9a-f-]{36}(?:\/|$)/i.test(sourceUrl)) fail('URL MangaDex ไม่ถูกต้อง')
-    if (kind === 'site_feed' && (lang !== 'ENG' || !/^https:\/\/(?:en-thunderscans\.com\/comics|qimanga\.com\/series)\/[a-z0-9-]+\/?$/i.test(sourceUrl))) fail('URL ฟีดเว็บไซต์ไม่ถูกต้อง')
+    if (kind === 'site_feed' && (lang !== 'ENG' || !/^https:\/\/(?:en-thunderscans\.com\/comics\/[a-z0-9-]+|qimanga\.com\/series\/[a-z0-9'-]+)\/?$/i.test(sourceUrl))) fail('URL ฟีดเว็บไซต์ไม่ถูกต้อง')
+    if (kind === 'daily_list' && (lang !== 'ENG' || quickAddInfo(sourceUrl).kind !== 'daily_list')) fail('URL หน้าเรื่อง Asura หรือ Mgeko ไม่ถูกต้อง')
     if (kind === 'notifier' && notifierLanguage(sourceUrl) !== lang) fail('URL หรือภาษา Notifier Bridge ไม่ถูกต้อง')
     const interval = Math.max(30, Math.min(1440, Number(payload.interval || 60)))
     if (!Number.isInteger(interval)) fail('รอบตรวจไม่ถูกต้อง')

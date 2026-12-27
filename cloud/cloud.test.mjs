@@ -206,11 +206,50 @@ test('quick add detects authorized native adapters, avoids duplicates, leaves un
   assert.equal(data.tables.sources.length, 1)
   assert.deepEqual(data.tables.sources[0], original)
   applyMutation(data, 'quick-add', {url: 'https://asurascans.com/comics/example', title: 'Example'})
-  assert.equal(data.tables.sources[1].kind, 'manual')
-  assert.equal(data.tables.sources[1].enabled, 0)
+  assert.equal(data.tables.sources[1].kind, 'daily_list')
+  assert.equal(data.tables.sources[1].enabled, 1)
+  applyMutation(data, 'quick-add', {url: 'https://vortexscans.org/series/example', title: 'Example'})
+  assert.equal(data.tables.sources[2].kind, 'manual')
+  assert.equal(data.tables.sources[2].enabled, 0)
   assert.throws(() => applyMutation(data, 'quick-add', {url: 'http://example.org/', title: 'bad'}))
   assert.throws(() => applyMutation(data, 'quick-add', {url: 'https://qimanga.com/series/new', title: ''}))
-  assert.equal(data.tables.manga.length, 2)
+  assert.equal(data.tables.manga.length, 3)
+})
+
+test('follow adds a checked source per site, reuses the old one and can be undone', () => {
+  const data = snapshot()
+  const id = '00000001-0000-4000-8000-000000000000'
+  for (const [site, slug, kind, url] of [
+    ['thunder', 'a-b', 'site_feed', 'https://en-thunderscans.com/comics/a-b'], ['qi', "demon's-b", 'site_feed', "https://qimanga.com/series/demon's-b"],
+    ['mangadex', id, 'mangadex', `https://mangadex.org/title/${id}`], ['mgeko', 'ab12-x', 'daily_list', 'https://www.mgeko.cc/manga/ab12-x'],
+    ['asura', 'demons-way', 'daily_list', 'https://asurascans.com/comics/demons-way']]) {
+    applyMutation(data, 'follow', { site, slug, title: 'T ' + site, on: true })
+    const source = data.tables.sources.at(-1)
+    assert.deepEqual([source.kind, source.url, source.enabled, source.checked], [kind, url, 1, null])
+    applyMutation(data, 'follow', { site, slug, title: 'T ' + site, on: true })
+  }
+  assert.deepEqual([data.tables.manga.length, data.tables.sources.length], [5, 5])
+  applyMutation(data, 'follow', { site: 'asura', slug: 'demons-way', title: '', on: false })
+  assert.deepEqual([data.tables.sources[4].enabled, data.tables.manga[4].tracked], [0, 0])
+  data.tables.sources[4].checked = '2026-12-01T00:00:00Z'
+  applyMutation(data, 'follow', { site: 'asura', slug: 'demons-way', title: '', on: true })
+  assert.deepEqual([data.tables.sources[4].enabled, data.tables.sources[4].checked, data.tables.manga[4].tracked], [1, null, 1])
+  for (const bad of [{ site: 'constructor', slug: 'a' }, { site: 'qi', slug: '../x' }, { site: 'qi', slug: 'new', title: '' }, { site: 'mangadex', slug: 'not-an-id' }, { site: 'qi', slug: 'a-b', on: 1 }])
+    assert.throws(() => applyMutation(data, 'follow', { title: 'T', on: true, ...bad }))
+})
+
+test('follow upgrades an old manual Asura source and unfollowing one site keeps the others', () => {
+  const data = snapshot()
+  applyMutation(data, 'manga', { title: 'Old', tracked: false })
+  applyMutation(data, 'source', { manga_id: 1, name: 'Asura Scans', url: 'https://asurascans.com/comics/old-one-6e0e08db', lang: 'ENG', kind: 'manual', enabled: false })
+  applyMutation(data, 'release', { source_id: 1, chapter: '70', url: 'https://asurascans.com/comics/old-one-6e0e08db/chapter/70' })
+  applyMutation(data, 'source', { manga_id: 1, name: 'QiManga', url: 'https://qimanga.com/series/old-one', lang: 'ENG', kind: 'site_feed', enabled: true })
+  applyMutation(data, 'follow', { site: 'asura', slug: 'old-one', title: 'Old', on: true })
+  assert.equal(data.tables.sources.length, 2)
+  assert.deepEqual([data.tables.sources[0].kind, data.tables.sources[0].enabled, data.tables.manga[0].tracked, data.tables.releases.length], ['daily_list', 1, 1, 1])
+  applyMutation(data, 'follow', { site: 'asura', slug: 'old-one', title: 'Old', on: false })
+  assert.deepEqual([data.tables.sources[0].enabled, data.tables.manga[0].tracked], [0, 1])
+  assert.throws(() => applyMutation(data, 'source', { manga_id: 1, name: 'X', url: 'https://example.org/x', lang: 'ENG', kind: 'daily_list', enabled: true }))
 })
 
 test('notifier source conversion preserves stable ID and releases; rejects Asura and mismatched language', () => {

@@ -1,14 +1,15 @@
 import type { Manga, Source } from "./types";
 
+export type FollowSource = Pick<Source, "manga_id" | "url" | "kind" | "enabled">;
 export type DailySite = "thunder" | "qi" | "mgeko" | "asura" | "mangadex";
 export type DailyItem = { site: DailySite; title: string; slug: string; chapter: string; url: string; premium: boolean; at: string };
 export type DailyFeed = { started: string | null; checked: Partial<Record<DailySite, string>>; items: DailyItem[]; newSeries?: DailyItem[] };
-export type NewSeries = DailyItem & { key: string; novel: boolean; tracked: boolean };
-export type DailyGroup = { key: string; site: DailySite; title: string; url: string; at: string; free: string; paid: string; novel: boolean; tracked: boolean };
+export type NewSeries = DailyItem & { key: string; novel: boolean; tracked: boolean; canFollow: boolean; following: boolean };
+export type DailyGroup = { key: string; site: DailySite; slug: string; title: string; url: string; at: string; free: string; paid: string; novel: boolean; tracked: boolean; canFollow: boolean; following: boolean };
 
 export const SITES: Record<DailySite, string>;
 export function dayKey(value: string | number | Date): string;
 export function titleKey(value: string): string;
 export function chapterRanges(chapters: string[]): string;
-export function listNewSeries(items: DailyItem[], since: number, manga: Pick<Manga, "id" | "title" | "aliases" | "tracked">[], sources: Pick<Source, "manga_id" | "url">[]): NewSeries[];
-export function groupDay(items: DailyItem[], day: string, manga: Pick<Manga, "id" | "title" | "aliases" | "tracked">[], sources: Pick<Source, "manga_id" | "url">[]): DailyGroup[];
+export function listNewSeries(items: DailyItem[], since: number, manga: Pick<Manga, "id" | "title" | "aliases" | "tracked">[], sources: FollowSource[]): NewSeries[];
+export function groupDay(items: DailyItem[], day: string, manga: Pick<Manga, "id" | "title" | "aliases" | "tracked">[], sources: FollowSource[]): DailyGroup[];

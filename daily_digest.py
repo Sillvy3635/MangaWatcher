@@ -234,6 +234,33 @@ def parse_mangadex(raw, now):
     return result
 
 
+def list_series(url):
+    """Return (site, slug) of an Asura or Mgeko series page; it is only matched, never fetched."""
+    parsed = urlparse(url)
+    path = parsed.path.rstrip('/')
+    if parsed.scheme == 'https' and not (parsed.query or parsed.fragment):
+        if parsed.netloc == ASURA_HOST and re.fullmatch(r'/comics/[a-z0-9-]+', path):
+            return 'asura', re.sub(r'-[0-9a-f]{8}$', '', path.split('/')[2])
+        if parsed.netloc in (MGEKO_HOST, 'mgeko.cc') and re.fullmatch(r'/manga/[\w.~-]+', path):
+            return 'mgeko', path.split('/')[2]
+    raise ValueError('ต้องใช้ URL หน้าเรื่องของ Asura หรือ Mgeko')
+
+
+def read_list(site, now, requester):
+    """Read the shared list pages of a site as releases for followed series."""
+    pages = [ASURA_LIST] if site == 'asura' else [MGEKO_UPDATES, MGEKO_UPDATES + '?page=2']
+    releases = {}
+    for url in pages:
+        status, raw = requester(url)
+        if status != 200:
+            raise RuntimeError('รายการ %s HTTP %s' % (SITES[site], status))
+        for item in (parse_asura if site == 'asura' else parse_mgeko_updates)(raw, now):
+            if item['chapter']:
+                releases[_key(item)] = {'external_id': _key(item), 'slug': item['slug'], 'chapter': item['chapter'], 'url': item['url'],
+                                        'title': '🔒 ตอนเสียเงิน' if item['premium'] else '', 'published': item['at'], 'lang': 'ENG'}
+    return list(releases.values())
+
+
 def _key(item):
     if item['site'] == 'asura':
         # Asura changes the code at the end of its series URLs from time to time.

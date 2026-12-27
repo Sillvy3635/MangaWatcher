@@ -4,13 +4,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, cloudMode } from "./api";
 import { dayKey, groupDay, SITES, type DailyFeed, type DailySite } from "./dailyFeed.mjs";
+import { FollowButton, type OnFollow } from "./FollowButton";
 import type { Manga, Source } from "./types";
 
 const time = (value: string) => new Date(value).toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" });
 const dateTime = (value: string) => new Date(value).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" });
 const fullDay = (key: string) => new Date(`${key}T12:00:00Z`).toLocaleDateString("th-TH", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
-export function TodayPage({ manga, sources }: { manga: Manga[]; sources: Source[] }) {
+export function TodayPage({ manga, sources, onFollow }: { manga: Manga[]; sources: Source[]; onFollow: OnFollow }) {
   const [feed, setFeed] = useState<DailyFeed | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(cloudMode);
@@ -89,11 +90,13 @@ export function TodayPage({ manga, sources }: { manga: Manga[]; sources: Source[
                   <ExternalLink size={12} aria-hidden="true" />
                 </span>
               </a>
+              <FollowButton target={group} onFollow={onFollow} />
             </li>)}
           </ul>
         </div>;
       })}
       {feed && <p className="section-note">
+        {"กดติดตามเพื่อรับแจ้งเตือนตอนใหม่ของเรื่องนั้นจากเว็บนั้นใน Discord เริ่มจากตอนที่ลงหลังรอบตรวจถัดไป · "}
         {(Object.keys(SITES) as DailySite[]).map((id) => `${SITES[id]} ตรวจล่าสุด ${feed.checked[id] ? dateTime(feed.checked[id]) : "ยังไม่เคย"}`).join(" · ")}
         {partial && ` · เริ่มเก็บข้อมูลเมื่อ ${dateTime(partial)} ตอนก่อนหน้านั้นจึงไม่แสดง`}
         {" · วันนับตามเวลาที่เว็บลงในเขตเวลาไทย ข้อมูลจาก RSS สาธารณะและ MangaDex API (เฉพาะตอนภาษาอังกฤษ) ส่วน Asura และ Mgeko อ่านจากหน้ารายการของเว็บ โดย Mgeko แสดงเฉพาะตอนล่าสุดของแต่ละเรื่องและเวลาโดยประมาณ"}

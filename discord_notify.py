@@ -71,7 +71,7 @@ def message(snapshot, release_ids):
         title = manga.get(source['manga_id']) if source else None
         if not title:
             continue
-        line = (f"• {_plain(title['title'], 100)} — ตอน {_plain(release['chapter'], 30)} "
+        line = (f"• {_plain(title['title'], 100)} — ตอน {_plain(release['chapter'], 30)}{' 🔒' if release['title'].startswith('🔒') else ''} "
                 f"({_plain(release['lang'], 5)}, {_plain(source['name'], 50)})\n"
                 f"{_plain(release['url'], 250)}")
         if sum(len(part) + 1 for part in lines) + len(line) > 1900:

@@ -20,6 +20,26 @@ export function chapterRanges(chapters) {
   return runs.map(([a, b]) => a === b ? a : `${a}–${b}`).join(", ");
 }
 
+/** Identify the site and series of a source URL as "site:slug", or "" for other sites. */
+function sourceKey(value) {
+  try {
+    const url = new URL(value), site = HOSTS[url.hostname];
+    if (!site) return "";
+    const parts = url.pathname.replace(/\/$/, "").split("/");
+    // MangaDex uses /title/<id>/<optional name>.
+    const slug = site === "mangadex" ? parts[2] : parts.at(-1);
+    // Asura adds a changing 8-character code to its series URLs.
+    return `${site}:${site === "asura" ? slug.replace(/-[0-9a-f]{8}$/, "") : slug}`;
+  } catch { return ""; }
+}
+/** Series whose own site is being checked for Discord alerts; a matching title elsewhere is not enough. */
+function followedKeys(manga, sources) {
+  const tracked = new Set(manga.filter((row) => row.tracked).map((row) => row.id));
+  return new Set(sources.filter((row) => row.enabled && row.kind !== "manual" && tracked.has(row.manga_id)).map((row) => sourceKey(row.url)).filter(Boolean));
+}
+// A Thunder post without a chapter is a site notice, not a series.
+const canFollow = (item) => /^[\w.~'-]+$/.test(item.slug) && (item.site !== "thunder" || !!item.chapter);
+
 /** Build a check for tracked series, by title/alias or by the series URL of its source. */
 function trackedMatcher(manga, sources) {
   const tracked = new Map(manga.filter((row) => row.tracked).map((row) => [row.id, row]));
@@ -27,14 +47,8 @@ function trackedMatcher(manga, sources) {
   const slugs = new Set();
   for (const source of sources) {
     if (!tracked.has(source.manga_id)) continue;
-    try {
-      const url = new URL(source.url), site = HOSTS[url.hostname];
-      const parts = url.pathname.replace(/\/$/, "").split("/");
-      // MangaDex uses /title/<id>/<optional name>.
-      const slug = site === "mangadex" ? parts[2] : parts.at(-1);
-      // Asura adds a changing 8-character code to its series URLs.
-      if (site) slugs.add(`${site}:${site === "asura" ? slug.replace(/-[0-9a-f]{8}$/, "") : slug}`);
-    } catch { /* A source without a usable URL cannot match by slug. */ }
+    const key = sourceKey(source.url);
+    if (key) slugs.add(key);
   }
   return (item) => names.has(titleKey(item.title)) || slugs.has(`${item.site}:${item.slug}`);
 }
@@ -42,15 +56,16 @@ const isNovel = (title) => /\[novel\]/i.test(title);
 
 /** Series whose opening chapter appeared after `since`, newest first. */
 export function listNewSeries(items, since, manga, sources) {
-  const tracked = trackedMatcher(manga, sources);
+  const tracked = trackedMatcher(manga, sources), followed = followedKeys(manga, sources);
   return items.filter((item) => Date.parse(item.at) >= since)
-    .map((item) => ({ ...item, key: `${item.site}:${titleKey(item.title) || item.title}`, novel: isNovel(item.title), tracked: tracked(item) }))
+    .map((item) => ({ ...item, key: `${item.site}:${titleKey(item.title) || item.title}`, novel: isNovel(item.title), tracked: tracked(item),
+      canFollow: canFollow(item), following: followed.has(`${item.site}:${item.slug}`) }))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
 /** Group one Bangkok day's entries by site and series: tracked first, then newest. */
 export function groupDay(items, day, manga, sources) {
-  const tracked = trackedMatcher(manga, sources);
+  const tracked = trackedMatcher(manga, sources), followed = followedKeys(manga, sources);
   const groups = new Map();
   for (const item of items) {
     if (dayKey(item.at) !== day) continue;
@@ -65,11 +80,12 @@ export function groupDay(items, day, manga, sources) {
     });
     const free = members.filter((item) => item.chapter && !item.premium).map((item) => item.chapter);
     return {
-      key, site: newest.site, title: newest.title, url: newest.url, at: newest.at,
+      key, site: newest.site, slug: newest.slug, title: newest.title, url: newest.url, at: newest.at,
       free: chapterRanges(free),
       paid: chapterRanges(members.filter((item) => item.chapter && item.premium && !free.includes(item.chapter)).map((item) => item.chapter)),
       novel: isNovel(newest.title),
       tracked: members.some(tracked),
+      canFollow: canFollow(newest), following: followed.has(`${newest.site}:${newest.slug}`),
     };
   }).sort((a, b) => Number(b.tracked) - Number(a.tracked) || Date.parse(b.at) - Date.parse(a.at));
 }

@@ -11,7 +11,7 @@ export type Source = {
   manga_id: number;
   name: string;
   url: string;
-  kind: "mangadex" | "rss" | "manual" | "site_feed" | "notifier";
+  kind: "mangadex" | "rss" | "manual" | "site_feed" | "daily_list" | "notifier";
   lang: Language;
   interval: number;
   enabled: number;

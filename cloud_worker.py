@@ -18,6 +18,7 @@ from notifier_bridge import read_notifier, candidate
 import daily_digest
 
 MAX_BYTES = 900_000
+WAITING = {'site_feed': 'รอตอนใหม่ใน RSS', 'daily_list': 'รอตอนใหม่ในรายการเว็บ'}
 # This one list page is about 1.1 MB; every other response keeps the normal limit.
 LARGE_PAGES = {daily_digest.ASURA_LIST: 3_000_000}
 USER_AGENT = 'MangaWatcher-cloud/0.1 (personal metadata tracker)'
@@ -148,7 +149,7 @@ def due(source, logs, current):
 
 def check_source(source, manga, requester):
     if source['kind'] == 'mangadex':
-        q = [('limit', '100'), ('order[publishAt]', 'desc'), ('contentRating[]', 'safe'), ('contentRating[]', 'suggestive')]
+        q = [('limit', '100'), ('order[publishAt]', 'desc'), ('contentRating[]', 'safe'), ('contentRating[]', 'suggestive'), ('contentRating[]', 'erotica')]
         for lang in {'ENG': ['en'], 'TH': ['th'], 'RAW': ['ja', 'ko', 'zh', 'zh-hk'], 'ALL': []}[source['lang']]:
             q.append(('translatedLanguage[]', lang))
         endpoint = 'https://api.mangadex.org/manga/' + dex_id(source['url']) + '/feed?' + urlencode(q)
@@ -186,6 +187,18 @@ def process_snapshot(snapshot, requester=request_bytes, current=None, notify_ena
     feed_cache = {} if feed_cache is None else feed_cache
     notifier_snapshot = None
     notifier_error = None
+    lists = {}
+    def followed_releases(source):
+        # One read per site serves every followed series, also when that read fails.
+        site, slug = daily_digest.list_series(source['url'])
+        if site not in lists:
+            try:
+                lists[site] = daily_digest.read_list(site, current, cached_request)
+            except Exception as exc:
+                lists[site] = exc
+        if isinstance(lists[site], Exception):
+            raise RuntimeError(str(lists[site])[:300])
+        return [item for item in lists[site] if item['slug'] == slug]
     def cached_request(endpoint):
         if endpoint not in feed_cache:
             feed_cache[endpoint] = requester(endpoint)
@@ -217,8 +230,9 @@ def process_snapshot(snapshot, requester=request_bytes, current=None, notify_ena
                     default=(0, 0)) else []
                 baseline = not existing
             else:
-                incoming = check_source(source, manga, cached_request)
-                incoming, baseline = select_feed_updates(incoming, existing, source['checked'] is None, source['kind'])
+                listed = source['kind'] == 'daily_list'
+                incoming = followed_releases(source) if listed else check_source(source, manga, cached_request)
+                incoming, baseline = select_feed_updates(incoming, existing, source['checked'] is None, 'site_feed' if listed else source['kind'])
             new = 0
             for item in incoming:
                 if item['lang'] not in ('RAW', 'ENG', 'TH'):
@@ -236,11 +250,11 @@ def process_snapshot(snapshot, requester=request_bytes, current=None, notify_ena
                 next_release += 1
                 new += 1
             added += 0 if baseline else new
-            source['status'] = 'ซิงก์จาก Notifier (ไม่ใช่การตรวจเว็บสด)' if source['kind'] == 'notifier' else 'รอตอนใหม่ใน RSS' if source['kind'] == 'site_feed' and not incoming else 'ปกติ'
+            source['status'] = 'ซิงก์จาก Notifier (ไม่ใช่การตรวจเว็บสด)' if source['kind'] == 'notifier' else WAITING[source['kind']] if source['kind'] in WAITING and not incoming else 'ปกติ'
             previous = next((row for row in reversed(tables['logs']) if row['source_id'] == source['id']), None)
-            if baseline or new or (previous and previous['status'] == 'ผิดพลาด') or (source['kind'] == 'site_feed' and source['checked'] is None and not incoming):
+            if baseline or new or (previous and previous['status'] == 'ผิดพลาด') or (source['kind'] in WAITING and source['checked'] is None and not incoming):
                 message = ('เริ่มติดตามจากตอนล่าสุด %s รายการ; ไม่แจ้งย้อนหลัง' % new if baseline else
-                           'ยังไม่พบเรื่องในหน้าฟีดล่าสุด; จะตรวจใหม่ตามรอบ' if source['status'] == 'รอตอนใหม่ใน RSS' else
+                           'ยังไม่พบเรื่องในหน้าฟีดล่าสุด; จะตรวจใหม่ตามรอบ' if source['status'] in WAITING.values() else
                            'เพิ่มตอนใหม่ %s รายการ' % new)
                 tables['logs'].append({'id': next_log, 'source_id': source['id'], 'at': current.isoformat(), 'status': source['status'], 'message': message})
                 next_log += 1
@@ -250,7 +264,8 @@ def process_snapshot(snapshot, requester=request_bytes, current=None, notify_ena
             next_log += 1
         source['checked'] = current.isoformat()
         checked += 1
-        time.sleep(1)
+        if source['kind'] != 'daily_list':
+            time.sleep(1)
     if checked:
         snapshot['exported_at'] = current.isoformat()
     enqueue(snapshot, notify_ids)

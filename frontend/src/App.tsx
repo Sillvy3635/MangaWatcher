@@ -42,6 +42,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import type { OnFollow } from "./FollowButton";
 import { MonthlyCalendar } from "./MonthlyCalendar";
 import { NewSeriesPage } from "./NewSeriesPage";
 import { TodayPage } from "./TodayPage";
@@ -443,6 +444,15 @@ function App() {
     await load();
     setNotice("บันทึกข้อมูลแล้ว");
   };
+  const follow: OnFollow = async (target, on) => {
+    try {
+      await api("follow", { site: target.site, slug: target.slug, title: target.title, on });
+      await load();
+      setNotice(on ? `ติดตาม ${target.title} แล้ว จะแจ้งตอนใหม่ใน Discord` : `เลิกติดตาม ${target.title} จากเว็บนี้แล้ว`);
+    } catch (e) {
+      setNotice((e as Error).message);
+    }
+  };
   const action = (path: string, payload: unknown) => {
     void mutate(path, payload).catch((e) => setNotice((e as Error).message));
   };
@@ -797,7 +807,7 @@ function App() {
       width: 145,
       value: (s) => s.next_due || "",
       cell: (s) =>
-        s.enabled && s.kind !== "manual" && (cloudMode || s.kind !== "notifier")
+        s.enabled && s.kind !== "manual" && (cloudMode || (s.kind !== "notifier" && s.kind !== "daily_list"))
           ? s.next_due
             ? thaiDate(s.next_due)
             : "ยังไม่ตรวจ"
@@ -814,7 +824,7 @@ function App() {
             size="icon-sm"
             variant="outline"
             aria-label={`ตรวจ ${s.name}`}
-            disabled={cloudMode || !s.enabled || s.kind === "manual" || s.kind === "notifier" || data.busy}
+            disabled={cloudMode || !s.enabled || s.kind === "manual" || s.kind === "notifier" || s.kind === "daily_list" || data.busy}
             onClick={() => void refresh(s.id)}
           >
             <RefreshCw size={14} />
@@ -1069,7 +1079,7 @@ function App() {
             <div>
               <p className="eyebrow">MANGAWATCHER / {pageTitle(page)}</p>
               <h1>{pageTitle(page)}</h1>
-              <p>{page === "today" ? "ทุกเรื่องที่ Thunder Scans และ QiManga ลงในวันนั้น เรื่องที่ติดตามอยู่บนสุด" : page === "discover" ? "เรื่องที่ Thunder Scans และ QiManga เพิ่งเริ่มลงตอนแรก" : "จัดการข้อมูลมังงะและงานแปลจากแหล่งที่คุณเพิ่มไว้"}</p>
+              <p>{page === "today" ? "ทุกเรื่องที่ Thunder Scans, QiManga, Mgeko, Asura Scans และ MangaDex ลงในวันนั้น เรื่องที่ติดตามอยู่บนสุด" : page === "discover" ? "เรื่องที่ Thunder Scans, QiManga, Mgeko, Asura Scans และ MangaDex เพิ่งเริ่มลงตอนแรก" : "จัดการข้อมูลมังงะและงานแปลจากแหล่งที่คุณเพิ่มไว้"}</p>
             </div>
             <div className="heading-actions">
               {headingActions}
@@ -1170,7 +1180,7 @@ function App() {
               )}
             </>
           )}
-          {page === "today" && <TodayPage manga={data.manga} sources={data.sources} />}
+          {page === "today" && <TodayPage manga={data.manga} sources={data.sources} onFollow={follow} />}
           {(page === "updates" || page === "raw") &&
             section(
               page === "raw" ? "ตอนต้นฉบับที่ตรวจพบ" : "ตอนจากทุกแหล่ง",
@@ -1218,7 +1228,7 @@ function App() {
                 />
               </>,
             )}
-          {page === "discover" && <NewSeriesPage manga={data.manga} sources={data.sources} />}
+          {page === "discover" && <NewSeriesPage manga={data.manga} sources={data.sources} onFollow={follow} />}
           {page === "queue" &&
             section(
               "คิวงานแปลรายตอน",
@@ -1274,7 +1284,7 @@ function App() {
                   <span>เพิ่มตอนเอง</span>
                   <span>Thunder / QiManga: ใช้ RSS สาธารณะผูก URL รายเรื่อง</span>
                   {cloudMode && <span>Notifier Bridge: อ่านสถานะของรายการเดิม ไม่ดึงเว็บและไม่ส่ง Discord ซ้ำ</span>}
-                  <span>Asura: แสดงในหน้าอัปเดตวันนี้และเรื่องใหม่เท่านั้น ยังไม่ตรวจรายเรื่อง</span>
+                  <span>Asura / Mgeko: ตรวจเรื่องที่ติดตามจากหน้ารายการของเว็บ</span>
                 </div>,
               )}
             </>
@@ -1517,7 +1527,7 @@ function EditorModal({
             <>
               <label>URL หน้าเรื่อง <Input autoFocus type="url" required value={quickUrl} placeholder="https://..." onChange={e => setQuickUrl(e.target.value)} onBlur={() => { if (!quickTitle) setQuickTitle(suggestTitle(quickUrl)); }} /></label>
               <label>ยืนยันชื่อเรื่อง <Input value={quickTitle} required onChange={e => setQuickTitle(e.target.value)} placeholder="ชื่อเรื่องตามเว็บไซต์" /></label>
-              <p className="form-help">ชื่อที่แนะนำจาก URL ยังไม่ได้ยืนยันกับเว็บไซต์ · MangaDex, Thunder และ QiManga จะเลือกวิธีตรวจให้อัตโนมัติ (ภาษา ENG) · เว็บอื่นจะบันทึกแบบไม่เปิดตรวจอัตโนมัติ · ถ้ามี URL เดิม จะเก็บแหล่งและประวัติเดิมไว้</p>
+              <p className="form-help">ชื่อที่แนะนำจาก URL ยังไม่ได้ยืนยันกับเว็บไซต์ · MangaDex, Thunder, QiManga, Asura และ Mgeko จะเลือกวิธีตรวจให้อัตโนมัติ (ภาษา ENG) · เว็บอื่นจะบันทึกแบบไม่เปิดตรวจอัตโนมัติ · ถ้ามี URL เดิม จะเก็บแหล่งและประวัติเดิมไว้</p>
             </>
           )}
           {kind === "manga" && (
@@ -1579,6 +1589,7 @@ function EditorModal({
                   <option value="site_feed">Thunder / QiManga RSS</option>
                   <option value="mangadex">MangaDex API</option>
                   <option value="manual">เพิ่มตอนเอง</option>
+                  {(cloudMode || source?.kind === "daily_list") && <option value="daily_list">Asura / Mgeko (หน้ารายการ)</option>}
                   {(cloudMode || source?.kind === "notifier") && <option value="notifier">Notifier Bridge (ซิงก์รายการเดิม)</option>}
                 </select>
               </label>

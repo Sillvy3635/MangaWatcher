@@ -17,7 +17,7 @@ def series_feed(source):
     path = parsed.path.rstrip('/')
     if parsed.hostname == THUNDER_HOST and re.fullmatch(r'/comics/[a-z0-9-]+', path):
         return 'thunder', path.split('/')[-1]
-    if parsed.hostname == QI_HOST and re.fullmatch(r'/series/[a-z0-9-]+', path):
+    if parsed.hostname == QI_HOST and re.fullmatch(r"/series/[a-z0-9'-]+", path):
         return 'qi', path.split('/')[-1]
     raise ValueError('ยังไม่รองรับ URL หน้าเรื่องนี้สำหรับฟีดเว็บไซต์')
 

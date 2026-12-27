@@ -52,6 +52,15 @@ test("MangaDex is starred by title id with or without a name in the source URL",
   }
 });
 
+test("the follow button reflects this site's own source, not a matching title", () => {
+  const manga = [{ id: 1, title: "Same", aliases: "", tracked: 1 }, { id: 2, title: "Off", aliases: "", tracked: 0 }];
+  const sources = [{ manga_id: 1, url: "https://qimanga.com/series/same", kind: "site_feed", enabled: 1 }, { manga_id: 1, url: "https://asurascans.com/comics/same-6e0e08db", kind: "manual", enabled: 0 },
+    { manga_id: 2, url: "https://www.mgeko.cc/manga/off", kind: "daily_list", enabled: 1 }];
+  const items = [item({ site: "qi", title: "Same", slug: "same" }), item({ site: "asura", title: "Same", slug: "same" }), item({ site: "mgeko", title: "Off", slug: "off" }), item({ title: "Notice", slug: "notice", chapter: "" })];
+  const rows = Object.fromEntries(groupDay(items, "2026-12-27", manga, sources).map((g) => [`${g.site}:${g.slug}`, [g.tracked, g.canFollow, g.following]]));
+  assert.deepEqual(rows, { "qi:same": [true, true, true], "asura:same": [true, true, false], "mgeko:off": [false, true, false], "thunder:notice": [false, false, false] });
+});
+
 test("new series respect the period, newest first, with tracked and novel flags", () => {
   const items = [item({ title: "Old", at: "2026-12-01T00:00:00Z" }), item({ title: "A [Novel]", at: "2026-12-25T00:00:00Z" }), item({ title: "B", at: "2026-12-26T00:00:00Z" })];
   const rows = listNewSeries(items, Date.parse("2026-12-20T00:00:00Z"), [{ id: 1, title: "B", aliases: "", tracked: 1 }], []);

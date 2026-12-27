@@ -4,11 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, cloudMode } from "./api";
 import { listNewSeries, SITES, type DailyFeed, type DailySite } from "./dailyFeed.mjs";
+import { FollowButton, type OnFollow } from "./FollowButton";
 import type { Manga, Source } from "./types";
 
 const shortDate = (value: string) => new Date(value).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", year: "2-digit" });
 
-export function NewSeriesPage({ manga, sources }: { manga: Manga[]; sources: Source[] }) {
+export function NewSeriesPage({ manga, sources, onFollow }: { manga: Manga[]; sources: Source[]; onFollow: OnFollow }) {
   const [feed, setFeed] = useState<DailyFeed | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(cloudMode);
@@ -72,9 +73,10 @@ export function NewSeriesPage({ manga, sources }: { manga: Manga[]; sources: Sou
             <span className="today-title">{row.tracked && <Star size={14} role="img" aria-label="ติดตาม" />}<span>{row.title}</span></span>
             <span className="today-meta"><span>{SITES[row.site]}</span><time dateTime={row.at}>{shortDate(row.at)}</time><ExternalLink size={12} aria-hidden="true" /></span>
           </a>
+          <FollowButton target={row} onFollow={onFollow} />
         </li>)}
       </ul>}
-      {feed && <p className="section-note">Thunder, QiManga, Asura และ MangaDex (ภาษาอังกฤษ) นับเมื่อลงตอน 0 หรือตอน 1 ใน MangaDex อาจเป็นเรื่องเก่าที่มีกลุ่มแปลเริ่มลงใหม่ กดเพื่อเปิดตอนแรก · Mgeko ใช้รายการเรื่องที่เว็บเพิ่งเพิ่ม ซึ่งอาจเป็นเรื่องเก่าที่เพิ่งนำมาลง วันที่เป็นวันอัปเดตตอนโดยประมาณ กดเพื่อเปิดหน้าเรื่อง · เริ่มเก็บข้อมูลปลายเดือนธันวาคม 2569 เรื่องที่เปิดก่อนหน้านั้นอาจไม่ครบ</p>}
+      {feed && <p className="section-note">กดติดตามเพื่อรับแจ้งเตือนตอนใหม่ของเรื่องนั้นจากเว็บนั้นใน Discord เริ่มจากตอนที่ลงหลังรอบตรวจถัดไป · Thunder, QiManga, Asura และ MangaDex (ภาษาอังกฤษ) นับเมื่อลงตอน 0 หรือตอน 1 ใน MangaDex อาจเป็นเรื่องเก่าที่มีกลุ่มแปลเริ่มลงใหม่ กดเพื่อเปิดตอนแรก · Mgeko ใช้รายการเรื่องที่เว็บเพิ่งเพิ่ม ซึ่งอาจเป็นเรื่องเก่าที่เพิ่งนำมาลง วันที่เป็นวันอัปเดตตอนโดยประมาณ กดเพื่อเปิดหน้าเรื่อง · เริ่มเก็บข้อมูลปลายเดือนธันวาคม 2569 เรื่องที่เปิดก่อนหน้านั้นอาจไม่ครบ</p>}
     </section>
   );
 }

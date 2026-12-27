@@ -1054,10 +1054,16 @@ button.calendar-legend-item:hover,
 .today-site { margin-top: 16px; }
 .today-count { color: #9aabc5; font-size: 12px; }
 .today-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 0; padding: 0; list-style: none; }
-.today-list a { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 100%; min-height: 44px; padding: 8px 11px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); }
+.today-list li { display: flex; gap: 6px; min-width: 0; }
+.today-list a { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 100%; min-height: 44px; padding: 8px 11px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); }
 .today-list a:hover { border-color: #4a5b80; }
 .today-list a:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .today-list .is-tracked a { border-color: #7a6320; background: #251f14; }
+.follow-button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 104px; min-height: 44px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: #c9c6ff; font-size: 12px; cursor: pointer; }
+.follow-button:hover:not(:disabled) { border-color: #4a5b80; }
+.follow-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.follow-button:disabled { cursor: wait; opacity: .65; }
+.follow-button[aria-pressed="true"] { border-color: #7a6320; background: #251f14; color: #ffdf83; }
 .today-title { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .today-title svg { flex: none; color: #fbbf24; fill: #fbbf24; }
 .today-meta { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px 8px; flex: none; max-width: 48%; color: #c9c6ff; font-size: 12px; }

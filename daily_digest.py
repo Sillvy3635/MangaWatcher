@@ -1,7 +1,7 @@
 """Daily Discord digest of every chapter in the public Thunder and QiManga feeds.
 
-Mgeko and Asura have no feed, so their public list pages are read instead. They are shown on
-the web pages only and never sent to Discord.
+MangaDex is read through its public API. Mgeko and Asura have no feed, so their public list
+pages are read instead. These three are shown on the web pages only and never sent to Discord.
 
 Collected entries live in their own private JSON file, so a digest problem can never
 damage or conflict with the main MangaWatcher snapshot.
@@ -13,7 +13,7 @@ from html import unescape
 import json
 import re
 import time
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 import xml.etree.ElementTree as ET
 
 from discord_notify import post_message
@@ -30,16 +30,23 @@ OVERLAP = timedelta(hours=2)
 KEEP_SENT = timedelta(days=3)
 KEEP_NEW_SERIES = timedelta(days=120)
 EMBED_LIMIT = 3800
-SITES = {'thunder': 'Thunder Scans', 'qi': 'QiManga', 'mgeko': 'Mgeko', 'asura': 'Asura Scans'}
+SITES = {'thunder': 'Thunder Scans', 'qi': 'QiManga', 'mgeko': 'Mgeko', 'asura': 'Asura Scans', 'mangadex': 'MangaDex'}
 DISCORD_SITES = ('thunder', 'qi')
 MGEKO_HOST = 'www.mgeko.cc'
 MGEKO_UPDATES = f'https://{MGEKO_HOST}/jumbo/manga/'
 MGEKO_ADDED = f'https://{MGEKO_HOST}/browse-comics/?sort=recently_added'
 MAX_MGEKO_PAGES = 5
+MANGADEX_CHAPTERS = 'https://api.mangadex.org/chapter'
+MANGADEX_PAGE = 100
+MAX_MANGADEX_PAGES = 10
+# MangaDex adds hundreds of chapters a day, so it must never crowd the other sites out of the file.
+SOFT_BYTES = 800_000
+KEEP_WEB_ONLY = timedelta(hours=48)
+KEEP_NEW_MANGADEX = timedelta(days=31)
 ASURA_HOST = 'asurascans.com'
 ASURA_LIST = f'https://{ASURA_HOST}/comics'
 # Mgeko only shows relative ages, which are too coarse to place anything older than a day.
-MGEKO_FIRST_READ = timedelta(hours=24)
+FIRST_READ = timedelta(hours=24)
 AGE_UNITS = {'s': 1, 'm': 60, 'h': 3600, 'd': 86400, 'w': 604800, 'mo': 2592000, 'y': 31536000}
 THAI_MONTHS = ('ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.')
 CHAPTER = re.compile(r'(.+)\b(?:Chapter|Ch\.?)\s*[:#]?\s*(\d+(?:\.\d+)?)(.*)', re.I)
@@ -203,6 +210,30 @@ def parse_asura(raw, now):
     return result
 
 
+def parse_mangadex(raw, now):
+    """Read one page of the newest English chapters, with their series included."""
+    payload = json.loads(raw)
+    if not isinstance(payload, dict) or payload.get('result') != 'ok' or not isinstance(payload.get('data'), list):
+        raise ValueError('MangaDex API ไม่ส่งสถานะ ok')
+    result = []
+    for entry in payload['data']:
+        chapter = entry['attributes']
+        manga = next((link for link in entry['relationships'] if link['type'] == 'manga' and link.get('attributes')), None)
+        published = date_iso(chapter.get('readableAt'))
+        if not manga or not published or _when(published) > now or not re.fullmatch(r'[0-9a-f-]{36}', entry['id']):
+            continue
+        # Some empty maps arrive as [] from the API.
+        main = manga['attributes'].get('title') or {}
+        other = [name for name in manga['attributes'].get('altTitles') or [] if name]
+        title = main.get('en') or next((name['en'] for name in other if name.get('en')), None) or next(iter(main.values()), '')
+        if not title.strip():
+            continue
+        result.append({'site': 'mangadex', 'title': ' '.join(title.split())[:200], 'slug': manga['id'],
+                       'chapter': normalize(chapter['chapter']) if chapter.get('chapter') else '',
+                       'url': 'https://mangadex.org/chapter/' + entry['id'], 'premium': False, 'at': published, 'sent': False})
+    return result
+
+
 def _key(item):
     if item['site'] == 'asura':
         # Asura changes the code at the end of its series URLs from time to time.
@@ -214,7 +245,7 @@ def _key(item):
 def fetch_site(site, since, now, requester, pause):
     """Read back to `since`. Return (items, reached `since`, error on a later page)."""
     items, oldest, missing = [], None, 0
-    pages = {'thunder': MAX_THUNDER_PAGES, 'mgeko': MAX_MGEKO_PAGES}.get(site, 1)
+    pages = {'thunder': MAX_THUNDER_PAGES, 'mgeko': MAX_MGEKO_PAGES, 'mangadex': MAX_MANGADEX_PAGES}.get(site, 1)
     for page in range(1, pages + 1):
         if site == 'qi':
             url = f'https://{QI_HOST}/rss.xml'
@@ -222,6 +253,10 @@ def fetch_site(site, since, now, requester, pause):
             url = MGEKO_UPDATES + ('' if page == 1 else f'?page={page}')
         elif site == 'asura':
             url = ASURA_LIST
+        elif site == 'mangadex':
+            url = MANGADEX_CHAPTERS + '?' + urlencode([
+                ('limit', MANGADEX_PAGE), ('offset', (page - 1) * MANGADEX_PAGE), ('translatedLanguage[]', 'en'),
+                ('order[readableAt]', 'desc'), ('includes[]', 'manga'), ('includeFuturePublishAt', 0)])
         else:
             url = f'https://{THUNDER_HOST}/feed/' + ('' if page == 1 else f'?paged={page}')
         if page > 1:
@@ -237,9 +272,11 @@ def fetch_site(site, since, now, requester, pause):
                 raise RuntimeError(error)
             return items, False, error
         missing = 0
-        parser = {'mgeko': parse_mgeko_updates, 'asura': parse_asura}.get(site)
+        parser = {'mgeko': parse_mgeko_updates, 'asura': parse_asura, 'mangadex': parse_mangadex}.get(site)
         found = parser(raw, now) if parser else parse_feed(raw, site, now)
         items += found
+        if site == 'mangadex' and not found:
+            return items, page > 1, None if page > 1 else 'MangaDex ไม่ส่งรายการตอน'
         for item in found:
             oldest = item['at'] if oldest is None or _when(item['at']) < _when(oldest) else oldest
         if oldest and _when(oldest) <= since:
@@ -276,8 +313,24 @@ def note_new_series(state, items, now):
             continue
         _remember(known, item)
     for key, item in list(known.items()):
-        if now - _when(item['at']) > KEEP_NEW_SERIES:
+        if now - _when(item['at']) > (KEEP_NEW_MANGADEX if item['site'] == 'mangadex' else KEEP_NEW_SERIES):
             del known[key]
+
+
+def trim_mangadex(state):
+    """Drop the oldest MangaDex entries when the file nears its limit; return how many."""
+    def size(value):
+        return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+    excess, dropped = size(state) - SOFT_BYTES, 0
+    for table in (state['items'], state['new_series']):
+        for key, item in sorted(table.items(), key=lambda pair: _when(pair[1]['at'])):
+            if excess <= 0:
+                return dropped
+            if item['site'] == 'mangadex':
+                excess -= size({key: item})
+                del table[key]
+                dropped += 1
+    return dropped
 
 
 def collect(state, now, requester, pause=time.sleep):
@@ -293,8 +346,8 @@ def collect(state, now, requester, pause=time.sleep):
     for site in SITES:
         mark = state['watermarks'].get(site)
         since = max(started, _when(mark) - OVERLAP) if mark else started
-        if site == 'mgeko' and not mark:
-            since = max(started, now - MGEKO_FIRST_READ)
+        if site in ('mgeko', 'mangadex') and not mark:
+            since = max(started, now - FIRST_READ)
         try:
             found, complete, error = fetch_site(site, since, now, requester, pause)
         except Exception as exc:
@@ -316,8 +369,11 @@ def collect(state, now, requester, pause=time.sleep):
             state['gaps'].append(site)
         state['watermarks'][site] = now.isoformat(timespec='seconds')
     for key, item in list(state['items'].items()):
-        if (item['sent'] or item['site'] not in DISCORD_SITES) and now - _when(item['at']) > KEEP_SENT:
+        web_only = item['site'] not in DISCORD_SITES
+        if (item['sent'] or web_only) and now - _when(item['at']) > (KEEP_WEB_ONLY if web_only else KEEP_SENT):
             del state['items'][key]
+    if trim_mangadex(state):
+        errors['size'] = 'ไฟล์ใกล้เต็ม จึงตัดรายการ MangaDex ที่เก่าที่สุดออก'
     return added, errors
 
 

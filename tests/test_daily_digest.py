@@ -61,6 +61,19 @@ def asura_page(*entries):
             f'<astro-island uid="b" component-url="/_astro/LatestUpdates.CRR.js" props="{props}" ssr></astro-island>').encode()
 
 
+def dex_id(number):
+    return f'{number:08x}-0000-4000-8000-000000000000'
+
+
+def mangadex(*entries):
+    """Same shape as GET /chapter?includes[]=manga: (id, manga id, titles, alt titles, chapter, at)."""
+    return json.dumps({'result': 'ok', 'data': [
+        {'id': dex_id(n), 'type': 'chapter', 'attributes': {'chapter': chapter, 'readableAt': at.isoformat()},
+         'relationships': [{'id': 'g', 'type': 'scanlation_group'},
+                           {'id': dex_id(manga), 'type': 'manga', 'attributes': {'title': title, 'altTitles': alts}}]}
+        for n, manga, title, alts, chapter, at in entries]}).encode()
+
+
 def snapshot(title='Tracked One', aliases='', tracked=1, url='https://example.com/x'):
     return {'tables': {'manga': [{'id': 1, 'title': title, 'aliases': aliases, 'tracked': tracked}],
                        'sources': [{'id': 1, 'manga_id': 1, 'url': url}]}}
@@ -74,6 +87,7 @@ class World:
         self.mgeko = [mgeko_updates(('Ancient', 'ancient', 1, '2y ago'))]
         self.added = mgeko_added(('Ancient', 'ancient', 'Ch. 9 &nbsp;&#183;&nbsp; 2 years ago'))
         self.asura = asura_page(('Ancient', 'ancient', '6e0e08db', 9, datetime(2020, 1, 1, tzinfo=UTC), {}))
+        self.dex = [mangadex((1, 1, {'en': 'Ancient'}, [], '9', datetime(2020, 1, 1, tzinfo=UTC)))]
         self.fetched, self.broken_pages, self.broken_status = [], (), 404
 
     def request(self, url, method='GET', body=None, token=None, tries=3):
@@ -94,6 +108,9 @@ class World:
             self.posts.append(json.loads(body))
             return 200, b'{"id":"1"}'
         self.fetched.append(url)
+        if url.startswith(dd.MANGADEX_CHAPTERS):
+            page = int(re.search(r'offset=(\d+)', url)[1]) // dd.MANGADEX_PAGE
+            return (503, b'') if self.dex is None else (200, self.dex[page] if page < len(self.dex) else mangadex())
         if url == dd.ASURA_LIST:
             return (403, b'') if self.asura is None else (200, self.asura)
         if url == dd.MGEKO_ADDED:
@@ -309,6 +326,47 @@ class DailyDigestTests(unittest.TestCase):
 
     def test_only_the_asura_list_may_exceed_the_normal_size_limit(self):
         self.assertEqual(list(cloud_worker.LARGE_PAGES), ['https://asurascans.com/comics'])
+
+    def test_mangadex_titles_pages_and_new_series_stay_off_discord(self):
+        world = World()
+        at = BEFORE - timedelta(hours=1)
+        world.dex = [mangadex((1, 11, {'en': 'English'}, [], '1', at), (2, 12, {'ja-ro': 'Romaji'}, [{'ja': 'x'}, {'en': 'Alt English'}], '10.5', at),
+                              (3, 13, {'ja-ro': 'Only Romaji'}, [], None, at), (4, 14, {'en': 'Future'}, [], '1', BEFORE + timedelta(hours=5))),
+                     mangadex((5, 11, {'en': 'English'}, [], '2', at), (6, 15, {'en': 'Two Days'}, [], '1', BEFORE - timedelta(days=2)))]
+        self.assertNotIn('errors', world.run(BEFORE))
+        self.assertEqual(sorted((i['title'], i['chapter']) for i in world.state['items'].values()),
+                         [('Alt English', '10.5'), ('English', '1'), ('English', '2'), ('Only Romaji', '')])
+        item = next(i for i in world.state['items'].values() if i['chapter'] == '1')
+        self.assertEqual((item['url'], item['slug']), ('https://mangadex.org/chapter/' + dex_id(1), dex_id(11)))
+        self.assertEqual({i['title'] for i in world.state['new_series'].values()}, {'English', 'Two Days'})
+        self.assertEqual(len([u for u in world.fetched if u.startswith(dd.MANGADEX_CHAPTERS)]), 2)
+        world.dex = [mangadex((9, 9, {'en': 'Quiet'}, [], '5', BEFORE - timedelta(days=9)))]
+        world.run(AFTER)
+        self.assertEqual(world.posts, [])
+        world.run(BEFORE + timedelta(days=2))
+        self.assertEqual(world.state['items'], {})
+        world.run(BEFORE + timedelta(days=32))
+        self.assertEqual(world.state['new_series'], {})
+
+    def test_mangadex_failure_is_reported_without_blocking_others(self):
+        for pages in (None, [b'{"result":"error"}'], [mangadex()]):
+            world = World()
+            world.dex = pages
+            world.feeds['thunder'] = [rss(thunder('A', 'a', 1, BEFORE))]
+            self.assertEqual(set(world.run(BEFORE)['errors']), {'mangadex'})
+            world.run(AFTER)
+            self.assertIn('• A', world.text())
+
+    def test_full_file_drops_oldest_mangadex_entries_only(self):
+        world = World()
+        world.feeds['thunder'] = [rss(thunder('Keep', 'keep', 1, BEFORE - timedelta(hours=9)))]
+        world.dex = [mangadex(*[(n, n, {'en': f'Dex {n}'}, [], '5', BEFORE - timedelta(minutes=n)) for n in range(1, 41)])]
+        with patch.object(dd, 'SOFT_BYTES', 6000):
+            self.assertIn('size', world.run(BEFORE)['errors'])
+        titles = {i['title'] for i in world.state['items'].values()}
+        self.assertLessEqual(len(world.stored), 6000)
+        self.assertTrue({'Keep', 'Dex 1'} <= titles)
+        self.assertNotIn('Dex 40', titles)
 
     def test_state_saved_before_new_series_existed_is_upgraded(self):
         state = dd.new_state(BEFORE)

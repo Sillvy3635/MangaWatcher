@@ -1,5 +1,5 @@
-export const SITES = { thunder: "Thunder Scans", qi: "QiManga", mgeko: "Mgeko", asura: "Asura Scans" };
-const HOSTS = { "en-thunderscans.com": "thunder", "qimanga.com": "qi", "www.mgeko.cc": "mgeko", "asurascans.com": "asura" };
+export const SITES = { thunder: "Thunder Scans", qi: "QiManga", mgeko: "Mgeko", asura: "Asura Scans", mangadex: "MangaDex" };
+const HOSTS = { "en-thunderscans.com": "thunder", "qimanga.com": "qi", "www.mgeko.cc": "mgeko", "asurascans.com": "asura", "mangadex.org": "mangadex", "www.mangadex.org": "mangadex" };
 const bangkokDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" });
 
 export const dayKey = (value) => {
@@ -29,7 +29,9 @@ function trackedMatcher(manga, sources) {
     if (!tracked.has(source.manga_id)) continue;
     try {
       const url = new URL(source.url), site = HOSTS[url.hostname];
-      const slug = url.pathname.replace(/\/$/, "").split("/").at(-1);
+      const parts = url.pathname.replace(/\/$/, "").split("/");
+      // MangaDex uses /title/<id>/<optional name>.
+      const slug = site === "mangadex" ? parts[2] : parts.at(-1);
       // Asura adds a changing 8-character code to its series URLs.
       if (site) slugs.add(`${site}:${site === "asura" ? slug.replace(/-[0-9a-f]{8}$/, "") : slug}`);
     } catch { /* A source without a usable URL cannot match by slug. */ }

@@ -44,6 +44,14 @@ test("Asura is starred by series URL even after its link code changes", () => {
   assert.deepEqual([group.paid, group.tracked], ["2", true]);
 });
 
+test("MangaDex is starred by title id with or without a name in the source URL", () => {
+  const id = "00000001-0000-4000-8000-000000000000";
+  for (const url of [`https://mangadex.org/title/${id}`, `https://mangadex.org/title/${id}/some-name`]) {
+    const [group] = groupDay([item({ site: "mangadex", title: "Renamed", slug: id })], "2026-12-27", [{ id: 1, title: "Z", aliases: "", tracked: 1 }], [{ manga_id: 1, url }]);
+    assert.equal(group.tracked, true);
+  }
+});
+
 test("new series respect the period, newest first, with tracked and novel flags", () => {
   const items = [item({ title: "Old", at: "2026-12-01T00:00:00Z" }), item({ title: "A [Novel]", at: "2026-12-25T00:00:00Z" }), item({ title: "B", at: "2026-12-26T00:00:00Z" })];
   const rows = listNewSeries(items, Date.parse("2026-12-20T00:00:00Z"), [{ id: 1, title: "B", aliases: "", tracked: 1 }], []);

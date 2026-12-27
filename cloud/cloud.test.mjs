@@ -68,6 +68,8 @@ test('daily feed reads its own file, drops unsafe entries and is empty before th
   assert.deepEqual(launched.newSeries.map(item => item.title), ['T'])
   const mgeko = { ...good, site: 'mgeko', url: 'https://www.mgeko.cc/reader/en/t-chapter-1-eng-li/' }
   assert.deepEqual((await readDaily(env, reply({ ...state, items: { mgeko, bad: { ...mgeko, url: 'https://mgeko.cc.evil.test/' } } }))).items.map(item => item.site), ['mgeko'])
+  const mangadex = { ...good, site: 'mangadex', url: 'https://mangadex.org/chapter/00000001-0000-4000-8000-000000000000' }
+  assert.equal((await readDaily(env, reply({ ...state, items: { mangadex } }))).items[0].site, 'mangadex')
   const asura = { ...good, site: 'asura', url: 'https://asurascans.com/comics/t-6e0e08db/chapter/1' }
   assert.equal((await readDaily(env, reply({ ...state, items: { asura } }))).items[0].site, 'asura')
   assert.equal(feed.checked.qi, state.watermarks.qi)

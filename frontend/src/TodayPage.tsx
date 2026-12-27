@@ -61,7 +61,7 @@ export function TodayPage({ manga, sources }: { manga: Manga[]; sources: Source[
       </div>
       <div className="calendar-filters">
         <div className="calendar-legend" aria-label="กรองตามเว็บไซต์">
-          {(["ALL", "thunder", "qi", "mgeko", "asura"] as const).map((id) => <button key={id} type="button" className={`calendar-legend-item ${site === id ? "is-active" : ""}`} aria-pressed={site === id} onClick={() => setSite(id)}>{id === "ALL" ? "ทุกเว็บ" : SITES[id]}</button>)}
+          {(["ALL", "thunder", "qi", "mgeko", "asura", "mangadex"] as const).map((id) => <button key={id} type="button" className={`calendar-legend-item ${site === id ? "is-active" : ""}`} aria-pressed={site === id} onClick={() => setSite(id)}>{id === "ALL" ? "ทุกเว็บ" : SITES[id]}</button>)}
         </div>
         <div className="calendar-filter-actions">
           <label className="calendar-tracked"><input type="checkbox" checked={trackedOnly} onChange={(e) => setTrackedOnly(e.target.checked)} />เฉพาะที่ติดตาม</label>
@@ -96,7 +96,7 @@ export function TodayPage({ manga, sources }: { manga: Manga[]; sources: Source[
       {feed && <p className="section-note">
         {(Object.keys(SITES) as DailySite[]).map((id) => `${SITES[id]} ตรวจล่าสุด ${feed.checked[id] ? dateTime(feed.checked[id]) : "ยังไม่เคย"}`).join(" · ")}
         {partial && ` · เริ่มเก็บข้อมูลเมื่อ ${dateTime(partial)} ตอนก่อนหน้านั้นจึงไม่แสดง`}
-        {" · วันนับตามเวลาที่เว็บลงในเขตเวลาไทย ข้อมูลจาก RSS สาธารณะ ส่วน Asura และ Mgeko อ่านจากหน้ารายการของเว็บ โดย Mgeko แสดงเฉพาะตอนล่าสุดของแต่ละเรื่องและเวลาโดยประมาณ"}
+        {" · วันนับตามเวลาที่เว็บลงในเขตเวลาไทย ข้อมูลจาก RSS สาธารณะและ MangaDex API (เฉพาะตอนภาษาอังกฤษ) ส่วน Asura และ Mgeko อ่านจากหน้ารายการของเว็บ โดย Mgeko แสดงเฉพาะตอนล่าสุดของแต่ละเรื่องและเวลาโดยประมาณ"}
       </p>}
     </section>
   );

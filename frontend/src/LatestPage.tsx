@@ -25,7 +25,7 @@ export function LatestPage({ manga, sources, search, onFollow }: { manga: Manga[
         heading={<strong>{rows.length.toLocaleString("th-TH")} เรื่อง</strong>}
         controls={<button type="button" className="icon-button" aria-label="รีเฟรช" title="รีเฟรช" disabled={loading} onClick={() => void load()}><RefreshCw size={15} className={loading ? "spin" : ""} /></button>}
         emptyTitle="ยังไม่มีอัปเดตที่เก็บได้" emptyDetail="ระบบตรวจฟีดตามรอบของ GitHub Actions ลองกลับมาดูอีกครั้งภายหลัง" />}
-      {feed && <p className="section-note">แสดงตอนที่ระบบยังเก็บไว้: Asura, Mgeko และ MangaDex ย้อนหลังประมาณ 48 ชั่วโมง ส่วน Thunder และ QiManga ประมาณ 3 วัน ประวัติทั้งหมดของเรื่องในคลังอยู่ที่ "ในคลังของฉัน"</p>}
+      {feed && <p className="section-note">แสดงตอนที่ระบบยังเก็บไว้: ทุกเว็บย้อนหลังประมาณ 48 ชั่วโมง ประวัติทั้งหมดของเรื่องในคลังอยู่ที่ "ในคลังของฉัน"</p>}
     </section>
   );
 }

@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowDownWideNarrow, BellOff, BellRing, ChevronDown, CircleAlert, Clock, Pencil, Plus, Share2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cloudMode } from "./api";
-import { dayKey, sourceKey } from "./dailyFeed.mjs";
+import { Cover } from "./Cover";
+import { coverUrls, dayKey, sourceKey } from "./dailyFeed.mjs";
 import { FollowButton, type OnFollow } from "./FollowButton";
+import { useDailyFeed } from "./lib/useDailyFeed";
 import { useStored } from "./lib/useStored";
 import { EmptyState } from "./SeriesTable";
 import type { AppState, Language, Release } from "./types";
@@ -35,6 +37,7 @@ export function WatchlistPage({ data, search, latest, languageBadge, onFollow, o
   onAddSource: (id: number) => void;
   onDelete: (id: number) => void;
 }) {
+  const { feed } = useDailyFeed();
   const [filter, setFilter] = useState<AlertState | "ALL">("ALL");
   const [order, setOrder] = useStored<"latest" | "title">("mw.watchlist.sort", "latest");
   const [selected, setSelected] = useState<number[]>([]);
@@ -85,14 +88,18 @@ export function WatchlistPage({ data, search, latest, languageBadge, onFollow, o
         <tbody>
           {shown.map(({ manga, sites, latest: release, at, state }) => {
             const { label, icon: Icon } = STATES[state];
+            const own = sites.map((site) => sourceKey(site.source.url).split(":")[0]).filter(Boolean);
             return (
               <tr key={manga.id}>
                 <td className="watch-check"><input type="checkbox" aria-label={`เลือก ${manga.title}`} checked={picked.includes(manga.id)} onChange={() => setSelected(picked.includes(manga.id) ? picked.filter((id) => id !== manga.id) : [...picked, manga.id])} /></td>
-                <td className="watch-title">
+                <td className="watch-title"><div>
+                  <Cover site={own[0] || "other"} urls={coverUrls(feed?.covers, own, [manga.title, ...manga.aliases.split("|")].map((name) => name.trim()))} />
+                  <div>
                   <strong>{manga.title}</strong>
                   {manga.aliases && <small>{manga.aliases}</small>}
                   <small>{(["RAW", "ENG", "TH"] as const).map((lang) => `${lang} ${latest(manga.id, lang)}`).join(" · ")} · แปลเอง {manga.translated || "—"}</small>
-                </td>
+                  </div>
+                </div></td>
                 <td className="watch-latest">
                   {release ? <>
                     <span><a href={/^https?:/i.test(release.url) ? release.url : undefined} target="_blank" rel="noopener noreferrer">ตอน {release.chapter}</a>{languageBadge(release.lang)}</span>

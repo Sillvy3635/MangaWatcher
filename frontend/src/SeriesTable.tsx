@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { ArrowDownWideNarrow, BookOpen, ChevronDown, CircleHelp, Globe, LayoutGrid, List, Lock, Star } from "lucide-react";
-import { SITES, sortSeries, type DailySite, type SeriesRow, type SeriesSort } from "./dailyFeed.mjs";
+import { ArrowDownWideNarrow, ChevronDown, CircleHelp, Globe, LayoutGrid, List, Lock, Star } from "lucide-react";
+import { Cover } from "./Cover";
+import { coverUrls, SITES, sortSeries, type DailySite, type SeriesRow, type SeriesSort } from "./dailyFeed.mjs";
 import { FollowButton, type OnFollow } from "./FollowButton";
 import { useStored } from "./lib/useStored";
 
@@ -21,14 +22,14 @@ function Chapters({ row }: { row: SeriesRow }) {
   );
 }
 const SiteName = ({ site }: { site: DailySite }) => <span className="series-site"><i className={`site-dot site-${site}`} aria-hidden="true" />{SITES[site]}</span>;
-const Cover = ({ site }: { site: DailySite }) => <span className={`series-cover site-${site}`} aria-hidden="true"><BookOpen size={18} /></span>;
 
 // Tracked by title or source; the follow button shows only this site's own alerts.
 const Title = ({ row }: { row: SeriesRow }) => <>{row.tracked && <Star className="tracked-star" size={14} role="img" aria-label="อยู่ในรายการติดตาม" />}{row.title}</>;
 
 /** Shared list of the Today, Latest and New series pages: site tabs, filters, sorting, table or cards. */
-export function SeriesTable({ rows, search, heading, controls, timeLabel, when, emptyTitle, emptyDetail, onFollow }: {
+export function SeriesTable({ rows, covers, search, heading, controls, timeLabel, when, emptyTitle, emptyDetail, onFollow }: {
   rows: SeriesRow[];
+  covers?: Record<string, string>;
   search: string;
   heading: ReactNode;
   controls?: ReactNode;
@@ -49,6 +50,7 @@ export function SeriesTable({ rows, search, heading, controls, timeLabel, when, 
   const matching = rows.filter((row) => (!trackedOnly || row.tracked) && (!hideNovels || !row.novel) && (!text || row.title.toLocaleLowerCase().includes(text)));
   const filtered = sortSeries(site === "ALL" ? matching : matching.filter((row) => row.site === site), sort);
   const shown = filtered.slice(0, limit);
+  const cover = (row: SeriesRow) => <Cover site={row.site} urls={coverUrls(covers, [row.site], [row.title])} />;
   const link = (row: SeriesRow) => ({ href: row.url, target: "_blank", rel: "noopener noreferrer" });
 
   return (
@@ -90,7 +92,7 @@ export function SeriesTable({ rows, search, heading, controls, timeLabel, when, 
           <tbody>
             {shown.map((row) => (
               <tr key={row.key}>
-                <td className="cell-title"><div><Cover site={row.site} /><a {...link(row)}><Title row={row} /></a></div></td>
+                <td className="cell-title"><div>{cover(row)}<a {...link(row)}><Title row={row} /></a></div></td>
                 <td className="cell-site"><div><SiteName site={row.site} /><a className="open-link" {...link(row)} aria-label={`เปิดเว็บ ${row.title}`}><Globe size={14} aria-hidden="true" />เปิดเว็บ</a></div></td>
                 <td className="cell-chapter"><Chapters row={row} /></td>
                 <td className="cell-time"><time dateTime={row.at}>{when(row.at)}</time></td>
@@ -104,7 +106,7 @@ export function SeriesTable({ rows, search, heading, controls, timeLabel, when, 
         <ul className="series-cards">
           {shown.map((row) => (
             <li key={row.key}>
-              <Cover site={row.site} />
+              {cover(row)}
               <a className="card-title" {...link(row)}><Title row={row} /></a>
               <SiteName site={row.site} />
               <div className="card-meta"><Chapters row={row} /><time dateTime={row.at}>{when(row.at)}</time></div>

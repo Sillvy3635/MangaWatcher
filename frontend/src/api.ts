@@ -61,6 +61,22 @@ export async function api<T>(path: string, payload?: unknown): Promise<T> {
   return responseBody<T>(response);
 }
 
+const coverCache = new Map<string, Promise<string>>();
+/** Load one MangaDex thumbnail through the API as an object URL; each cover is fetched once per page load. */
+export function fetchCover(path: string): Promise<string> {
+  let cover = coverCache.get(path);
+  if (!cover) {
+    cover = (async () => {
+      const response = await fetch(endpoint(`cover/${path}`), { headers: pagesMode ? { Authorization: `Bearer ${bearer()}` } : undefined });
+      if (!response.ok) throw new ApiError(`HTTP ${response.status}`, response.status);
+      return URL.createObjectURL(await response.blob());
+    })();
+    coverCache.set(path, cover);
+    cover.catch(() => coverCache.delete(path));
+  }
+  return cover;
+}
+
 export const getState = () => api<AppState>("state");
 
 export async function importSnapshot(snapshot: unknown): Promise<{ backup: string }> {

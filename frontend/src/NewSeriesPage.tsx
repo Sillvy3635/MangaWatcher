@@ -19,7 +19,7 @@ export function NewSeriesPage({ manga, sources, search, onFollow }: { manga: Man
     <section aria-label="เรื่องใหม่">
       {error && <div role="alert" className="alert-error">โหลดเรื่องใหม่ไม่สำเร็จ: {error}</div>}
       {!feed && !error && <p className="section-note" role="status">กำลังโหลด...</p>}
-      {feed && <SeriesTable rows={series} search={search} timeLabel="วันที่ลง" when={shortDate} onFollow={onFollow}
+      {feed && <SeriesTable rows={series} covers={feed.covers} search={search} timeLabel="วันที่ลง" when={shortDate} onFollow={onFollow}
         heading={<strong>{series.length.toLocaleString("th-TH")} เรื่องใน {days} วัน</strong>}
         controls={<>
           <span className="segmented" role="group" aria-label="ช่วงเวลา">

@@ -22,7 +22,7 @@ const assets = (await files(dist)).filter(name => !['sw.js', '404.html'].include
 const staticPaths = assets.map(name => base + name)
 const apiOrigin = process.env.VITE_API_MODE === 'pages' ? process.env.VITE_API_BASE_URL : ''
 if (process.env.VITE_API_MODE === 'pages' && (!apiOrigin || new URL(apiOrigin).origin !== apiOrigin)) throw new Error('Pages API origin ไม่ถูกต้อง')
-const csp = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'${apiOrigin ? ' ' + apiOrigin : ''}; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'`
+const csp = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'${apiOrigin ? ' ' + apiOrigin : ''}; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'`
 const indexPath = join(dist, 'index.html')
 const html = (await readFile(indexPath, 'utf8')).replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${csp}">`)
 await writeFile(indexPath, html)

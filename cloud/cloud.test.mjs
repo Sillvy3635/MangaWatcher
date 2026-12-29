@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { authConfig, finishLogin, getSession, requireMutation, startLogin } from './auth.mjs'
 import { applyMutation, toState, validateSnapshot } from './model.mjs'
-import { readDaily, readSnapshot, storeConfig, writeSnapshot } from './store.mjs'
+import { readCover, readDaily, readSnapshot, storeConfig, writeSnapshot } from './store.mjs'
 import handler from '../netlify/functions/api.mjs'
 
 const snapshot = () => ({ schema_version: 2, exported_at: '2026-01-01T00:00:00Z', tables: { manga: [], sources: [], releases: [], translation_tasks: [], logs: [], settings: [{ key: 'refresh_mode', value: 'all' }] } })
@@ -73,6 +73,9 @@ test('daily feed reads its own file, drops unsafe entries and is empty before th
   const asura = { ...good, site: 'asura', url: 'https://asurascans.com/comics/t-6e0e08db/chapter/1' }
   assert.equal((await readDaily(env, reply({ ...state, items: { asura } }))).items[0].site, 'asura')
   assert.equal(feed.checked.qi, state.watermarks.qi)
+  const covers = { 'qi:t': 'https://media.qimanga.com/a.webp', 'asura:t': 'https://cdn.asurascans.com.evil.test/a.webp', 'mgeko:t': 'javascript:alert(1)', 'thunder:t': 'https://en-thunderscans.com/a.jpg', 'qi:n': 1 }
+  assert.deepEqual((await readDaily(env, reply({ ...state, covers }))).covers, { 'qi:t': 'https://media.qimanga.com/a.webp' })
+  assert.deepEqual(feed.covers, {})
   assert.deepEqual((await readDaily(env, async () => Response.json({}, { status: 404 }))).items, [])
   await assert.rejects(readDaily(env, reply({ version: 2, items: {} })), error => error.status === 502)
 })
@@ -123,6 +126,7 @@ test('cloud API requires session and CSRF, imports once, reads and mutates priva
     const unauthorized = await handler(new Request(`${env.MW_SITE_ORIGIN}/api/state`))
     assert.equal(unauthorized.status, 401)
     assert.equal((await handler(new Request(`${env.MW_SITE_ORIGIN}/api/daily`))).status, 401)
+    assert.equal((await handler(new Request(`${env.MW_SITE_ORIGIN}/api/cover/x`))).status, 401)
     const login = startLogin(new Request(`${env.MW_SITE_ORIGIN}/api/auth/start`), authConfig(env))
     const state = new URL(login.headers.get('location')).searchParams.get('state')
     const pending = login.headers.get('set-cookie').split(';')[0]
@@ -266,4 +270,18 @@ test('notifier source conversion preserves stable ID and releases; rejects Asura
   assert.throws(() => applyMutation(data, 'source', {...source, id: 1, kind: 'notifier', lang: 'ENG'}))
   assert.throws(() => applyMutation(data, 'source', {...source, kind: 'notifier', url: 'https://asurascans.com/comics/foo', lang: 'ENG'}))
   validateSnapshot(data)
+})
+
+test('the cover proxy only fetches MangaDex thumbnails and returns only images', async () => {
+  const uuid = '00000001-0000-4000-8000-000000000000', path = `${uuid}/${uuid}.png.256.jpg`
+  const calls = []
+  const reply = (type, body = 'x', status = 200) => async (url, options) => { calls.push([url, options.redirect]); return new Response(body, { status, headers: { 'Content-Type': type } }) }
+  const cover = await readCover(path, reply('image/jpeg'))
+  assert.equal(cover.type, 'image/jpeg')
+  assert.deepEqual(calls, [[`https://uploads.mangadex.org/covers/${path}`, 'error']])
+  for (const bad of ['', `${uuid}/../x.256.jpg`, `${uuid}/${uuid}.png`, `https://evil.test/${path}`, `${path}?x=1`]) await assert.rejects(readCover(bad, reply('image/jpeg')), error => error.status === 400)
+  assert.equal(calls.length, 1)
+  await assert.rejects(readCover(path, reply('text/html')), error => error.status === 502)
+  await assert.rejects(readCover(path, reply('image/jpeg', 'x', 404)), error => error.status === 502)
+  await assert.rejects(readCover(path, reply('image/jpeg', new Uint8Array(1_000_001))), error => error.status === 502)
 })

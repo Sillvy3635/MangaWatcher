@@ -180,6 +180,26 @@ class DailyDigestTests(unittest.TestCase):
         self.assertIn('Late', world.posts[1]['embeds'][0]['description'])
         self.assertNotIn('Early', world.posts[1]['embeds'][0]['description'])
 
+    def test_entries_last_48_hours_but_unsent_ones_wait_for_the_digest(self):
+        world = World()
+        world.feeds['thunder'] = [rss(thunder('Sent', 'sent', 1, BEFORE))]
+        world.run(BEFORE)
+        world.run(AFTER)
+        world.feeds['thunder'] = [rss()]
+        world.run(BEFORE + timedelta(hours=47))
+        self.assertEqual([i['title'] for i in world.state['items'].values()], ['Sent'])
+        world.run(BEFORE + timedelta(hours=49))
+        self.assertEqual(world.state['items'], {})
+        waiting = World()
+        waiting.feeds['thunder'] = [rss(thunder('Waiting', 'waiting', 1, BEFORE))]
+        waiting.run(BEFORE)
+        waiting.fail_post = 1
+        with self.assertRaises(RuntimeError):
+            waiting.run(AFTER)
+        with self.assertRaises(RuntimeError):
+            waiting.run(BEFORE + timedelta(hours=60))
+        self.assertEqual([i['title'] for i in waiting.state['items'].values()], ['Waiting'])
+
     def test_first_run_ignores_older_history_and_empty_day_is_silent(self):
         world = World()
         world.feeds['thunder'] = [rss(thunder('Old', 'old', 1, BEFORE - timedelta(days=3)))]

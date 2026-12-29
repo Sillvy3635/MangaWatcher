@@ -27,7 +27,8 @@ MAX_BYTES = 900_000
 MAX_THUNDER_PAGES = 40
 MAX_MISSING_PAGES = 3
 OVERLAP = timedelta(hours=2)
-KEEP_SENT = timedelta(days=3)
+# Enough for the Today page's "yesterday" view; unsent Thunder and QiManga entries stay until the digest is out.
+KEEP_ITEMS = timedelta(hours=48)
 KEEP_NEW_SERIES = timedelta(days=120)
 EMBED_LIMIT = 3800
 SITES = {'thunder': 'Thunder Scans', 'qi': 'QiManga', 'mgeko': 'Mgeko', 'asura': 'Asura Scans', 'mangadex': 'MangaDex'}
@@ -41,7 +42,6 @@ MANGADEX_PAGE = 100
 MAX_MANGADEX_PAGES = 10
 # MangaDex adds hundreds of chapters a day, so it must never crowd the other sites out of the file.
 SOFT_BYTES = 800_000
-KEEP_WEB_ONLY = timedelta(hours=48)
 KEEP_NEW_MANGADEX = timedelta(days=31)
 ASURA_HOST = 'asurascans.com'
 ASURA_LIST = f'https://{ASURA_HOST}/comics'
@@ -472,7 +472,7 @@ def collect(state, now, requester, pause=time.sleep, names=(), followed=()):
         state['watermarks'][site] = now.isoformat(timespec='seconds')
     for key, item in list(state['items'].items()):
         web_only = item['site'] not in DISCORD_SITES
-        if (item['sent'] or web_only) and now - _when(item['at']) > (KEEP_WEB_ONLY if web_only else KEEP_SENT):
+        if (item['sent'] or web_only) and now - _when(item['at']) > KEEP_ITEMS:
             del state['items'][key]
     try:
         note_mangadex_covers(state, list(followed), requester, pause)

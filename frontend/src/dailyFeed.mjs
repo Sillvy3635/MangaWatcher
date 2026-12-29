@@ -21,7 +21,7 @@ export function chapterRanges(chapters) {
 }
 
 /** Identify the site and series of a source URL as "site:slug", or "" for other sites. */
-function sourceKey(value) {
+export function sourceKey(value) {
   try {
     const url = new URL(value), site = HOSTS[url.hostname];
     if (!site) return "";
@@ -58,17 +58,25 @@ const isNovel = (title) => /\[novel\]/i.test(title);
 export function listNewSeries(items, since, manga, sources) {
   const tracked = trackedMatcher(manga, sources), followed = followedKeys(manga, sources);
   return items.filter((item) => Date.parse(item.at) >= since)
-    .map((item) => ({ ...item, key: `${item.site}:${titleKey(item.title) || item.title}`, novel: isNovel(item.title), tracked: tracked(item),
+    .map((item) => ({ ...item, free: item.premium ? "" : item.chapter, paid: item.premium ? item.chapter : "", key: `${item.site}:${titleKey(item.title) || item.title}`, novel: isNovel(item.title), tracked: tracked(item),
       canFollow: canFollow(item), following: followed.has(`${item.site}:${item.slug}`) }))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
-/** Group one Bangkok day's entries by site and series: tracked first, then newest. */
+/** Order rows by newest, tracked first then newest, or title. */
+export function sortSeries(rows, order) {
+  const newest = (a, b) => Date.parse(b.at) - Date.parse(a.at);
+  return [...rows].sort(order === "title" ? (a, b) => a.title.localeCompare(b.title, "en", { numeric: true }) || newest(a, b)
+    : order === "tracked" ? (a, b) => Number(b.tracked) - Number(a.tracked) || newest(a, b) : newest);
+}
+
+/** Group one Bangkok day's entries, or every day's when `day` is "", by site and series: tracked first, then newest. */
 export function groupDay(items, day, manga, sources) {
   const tracked = trackedMatcher(manga, sources), followed = followedKeys(manga, sources);
   const groups = new Map();
   for (const item of items) {
-    if (dayKey(item.at) !== day) continue;
+    const itemDay = dayKey(item.at);
+    if (!itemDay || (day && itemDay !== day)) continue;
     const key = `${item.site}:${titleKey(item.title) || item.title}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);

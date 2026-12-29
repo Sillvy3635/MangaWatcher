@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chapterRanges, dayKey, groupDay, listNewSeries } from "./src/dailyFeed.mjs";
+import { chapterRanges, dayKey, groupDay, listNewSeries, sortSeries } from "./src/dailyFeed.mjs";
 
 const item = (over) => ({ site: "thunder", title: "Other", slug: "other", chapter: "1", url: "https://en-thunderscans.com/other-chapter-1", premium: false, at: "2026-12-27T03:00:00+00:00", ...over });
 
@@ -65,4 +65,21 @@ test("new series respect the period, newest first, with tracked and novel flags"
   const items = [item({ title: "Old", at: "2026-12-01T00:00:00Z" }), item({ title: "A [Novel]", at: "2026-12-25T00:00:00Z" }), item({ title: "B", at: "2026-12-26T00:00:00Z" })];
   const rows = listNewSeries(items, Date.parse("2026-12-20T00:00:00Z"), [{ id: 1, title: "B", aliases: "", tracked: 1 }], []);
   assert.deepEqual(rows.map((r) => [r.title, r.tracked, r.novel]), [["B", true, false], ["A [Novel]", false, true]]);
+});
+
+test("an empty day groups every valid day into one row per series", () => {
+  const items = [item({ chapter: "2", at: "2026-12-27T05:00:00Z" }), item({ chapter: "1", at: "2026-12-26T05:00:00Z" }), item({ title: "Broken", at: "bad" })];
+  assert.deepEqual(groupDay(items, "", [], []).map((g) => [g.title, g.free, g.at]), [["Other", "1–2", "2026-12-27T05:00:00Z"]]);
+});
+
+test("rows sort by newest, tracked first or title without changing the input", () => {
+  const rows = [{ title: "B", tracked: true, at: "2026-12-27T01:00:00Z" }, { title: "C", tracked: false, at: "2026-12-27T03:00:00Z" }, { title: "A", tracked: false, at: "2026-12-27T02:00:00Z" }];
+  const names = (order) => sortSeries(rows, order).map((row) => row.title).join("");
+  assert.deepEqual([names("latest"), names("tracked"), names("title")], ["CAB", "BCA", "ABC"]);
+  assert.equal(rows[0].title, "B");
+});
+
+test("new series rows separate free and paid opening chapters", () => {
+  const rows = listNewSeries([item({}), item({ title: "Paid", slug: "paid", premium: true })], 0, [], []);
+  assert.deepEqual(rows.map((row) => [row.title, row.free, row.paid]), [["Other", "1", ""], ["Paid", "", "1"]]);
 });

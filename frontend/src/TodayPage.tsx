@@ -1,102 +1,58 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { CircleHelp, ExternalLink, Lock, RefreshCw, Search, Star } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { api, cloudMode } from "./api";
-import { dayKey, groupDay, SITES, type DailyFeed, type DailySite } from "./dailyFeed.mjs";
-import { FollowButton, type OnFollow } from "./FollowButton";
+import { useMemo, useState } from "react";
+import { Bell, CalendarDays, Layers, PencilLine, RefreshCw } from "lucide-react";
+import { cloudMode } from "./api";
+import { dayKey, groupDay, SITES, type DailySite } from "./dailyFeed.mjs";
+import type { OnFollow } from "./FollowButton";
+import { useDailyFeed } from "./lib/useDailyFeed";
+import { EmptyState, SeriesTable } from "./SeriesTable";
 import type { Manga, Source } from "./types";
 
-const time = (value: string) => new Date(value).toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" });
+const time = (value: string) => `${new Date(value).toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" })} น.`;
 const dateTime = (value: string) => new Date(value).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" });
 const fullDay = (key: string) => new Date(`${key}T12:00:00Z`).toLocaleDateString("th-TH", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
-export function TodayPage({ manga, sources, onFollow }: { manga: Manga[]; sources: Source[]; onFollow: OnFollow }) {
-  const [feed, setFeed] = useState<DailyFeed | null>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(cloudMode);
-  const [now, setNow] = useState(() => Date.now());
+export function TodayPage({ manga, sources, queued, search, onFollow }: { manga: Manga[]; sources: Source[]; queued: number; search: string; onFollow: OnFollow }) {
+  const { feed, error, loading, now, load } = useDailyFeed();
   const [yesterday, setYesterday] = useState(false);
-  const [site, setSite] = useState<DailySite | "ALL">("ALL");
-  const [trackedOnly, setTrackedOnly] = useState(false);
-  const [hideNovels, setHideNovels] = useState(false);
-  const [query, setQuery] = useState("");
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setFeed(await api<DailyFeed>("daily"));
-      setError("");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setNow(Date.now());
-      setLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    if (!cloudMode) return;
-    const initial = window.setTimeout(() => void load(), 0);
-    const timer = window.setInterval(() => void load(), 5 * 60_000);
-    return () => { window.clearTimeout(initial); window.clearInterval(timer); };
-  }, [load]);
-
   const day = dayKey(now - (yesterday ? 86_400_000 : 0));
   const groups = useMemo(() => groupDay(feed?.items || [], day, manga, sources), [feed, day, manga, sources]);
-  const text = query.trim().toLocaleLowerCase();
-  const shown = groups.filter((group) => (site === "ALL" || group.site === site) && (!trackedOnly || group.tracked)
-    && (!hideNovels || !group.novel) && (!text || group.title.toLocaleLowerCase().includes(text)));
   const partial = feed?.started && dayKey(feed.started) >= day ? feed.started : null;
-  const empty = (title: string, detail: string) => <div className="empty-state"><CircleHelp size={22} /><strong>{title}</strong><p>{detail}</p></div>;
 
-  if (!cloudMode) return empty("ใช้ได้เฉพาะหน้าเว็บออนไลน์", "ข้อมูลนี้เก็บโดย GitHub Actions เปิดหน้า MangaWatcher บน GitHub Pages เพื่อดูอัปเดตวันนี้");
+  if (!cloudMode) return <EmptyState title="ใช้ได้เฉพาะหน้าเว็บออนไลน์" detail="ข้อมูลนี้เก็บโดย GitHub Actions เปิดหน้า MangaWatcher บน GitHub Pages เพื่อดูอัปเดตวันนี้" />;
+  const stats = [
+    { label: yesterday ? "อัปเดตเมื่อวาน" : "อัปเดตวันนี้", value: feed ? groups.length : "–", unit: "เรื่อง", icon: Layers },
+    { label: "ในนั้นที่ติดตาม", value: feed ? groups.filter((group) => group.tracked).length : "–", unit: "เรื่อง", icon: Bell },
+    { label: "คิวงานแปล", value: queued, unit: "งาน", icon: PencilLine },
+  ];
   return (
     <section aria-label="อัปเดตรายวัน">
-      <div className="calendar-toolbar">
-        <div className="calendar-title"><div><strong>{fullDay(day)}</strong><span>{groups.length} เรื่อง · ติดตาม {groups.filter((group) => group.tracked).length} เรื่อง</span></div></div>
-        <div className="calendar-controls">
-          <Button size="sm" variant={yesterday ? "outline" : "default"} aria-pressed={!yesterday} onClick={() => setYesterday(false)}>วันนี้</Button>
-          <Button size="sm" variant={yesterday ? "default" : "outline"} aria-pressed={yesterday} onClick={() => setYesterday(true)}>เมื่อวาน</Button>
-          <Button size="sm" variant="outline" disabled={loading} onClick={() => void load()}><RefreshCw size={14} className={loading ? "spin" : ""} /> รีเฟรช</Button>
-        </div>
-      </div>
-      <div className="calendar-filters">
-        <div className="calendar-legend" aria-label="กรองตามเว็บไซต์">
-          {(["ALL", "thunder", "qi", "mgeko", "asura", "mangadex"] as const).map((id) => <button key={id} type="button" className={`calendar-legend-item ${site === id ? "is-active" : ""}`} aria-pressed={site === id} onClick={() => setSite(id)}>{id === "ALL" ? "ทุกเว็บ" : SITES[id]}</button>)}
-        </div>
-        <div className="calendar-filter-actions">
-          <label className="calendar-tracked"><input type="checkbox" checked={trackedOnly} onChange={(e) => setTrackedOnly(e.target.checked)} />เฉพาะที่ติดตาม</label>
-          <label className="calendar-tracked"><input type="checkbox" checked={hideNovels} onChange={(e) => setHideNovels(e.target.checked)} />ซ่อนนิยาย</label>
-          <div className="calendar-search"><Search size={14} /><Input aria-label="ค้นหาชื่อเรื่อง" placeholder="ค้นหาชื่อเรื่อง" value={query} onChange={(e) => setQuery(e.target.value)} /></div>
-        </div>
+      <div className="hero">
+        <svg className="hero-art" viewBox="0 0 640 150" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+          <defs>
+            <linearGradient id="hero-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#2b1d55" /><stop offset=".6" stopColor="#7a3f8f" /><stop offset="1" stopColor="#e58a7b" /></linearGradient>
+          </defs>
+          <rect width="640" height="150" fill="url(#hero-sky)" />
+          <g fill="#fff"><circle cx="250" cy="24" r="1.2" /><circle cx="330" cy="42" r="1" /><circle cx="395" cy="18" r="1.4" /><circle cx="590" cy="22" r="1.2" /><circle cx="455" cy="52" r="1" /></g>
+          <circle cx="510" cy="84" r="30" fill="#ffd9a8" />
+          <path d="M0 150v-40l120-24 90 30 90-28 70 26 90-36 80 34 100-30v68H200z" fill="#4a2a6b" />
+          <path d="M0 150v-14h26v-16h20v12h30v-22h16v26h34v-12h22v-14h18v24h34v-2h24v-12h18v16h22v-24h16v20h26v-12h20v16h28v-30h14v26h24v-14h22v18h26v-34h6v-8h4v8h6v30h28v-16h20v14h26v-24h18v20h24v-14h22v16h24v20z" fill="#1c1230" />
+        </svg>
+        <dl>{stats.map((stat) => <div key={stat.label}><dt><stat.icon size={17} aria-hidden="true" />{stat.label}</dt><dd>{stat.value.toLocaleString("th-TH")} <small>{stat.unit}</small></dd></div>)}</dl>
       </div>
       {error && <div role="alert" className="alert-error">โหลดอัปเดตรายวันไม่สำเร็จ: {error}</div>}
       {!feed && !error && <p className="section-note" role="status">กำลังโหลด...</p>}
-      {feed && !shown.length && (groups.length
-        ? empty("ไม่มีเรื่องที่ตรงกับตัวกรอง", "ลองเปลี่ยนเว็บไซต์ คำค้นหา หรือตัวเลือกด้านบน")
-        : empty("ยังไม่มีอัปเดตที่เก็บได้", "ระบบตรวจฟีดตามรอบของ GitHub Actions ลองกลับมาดูอีกครั้งภายหลัง"))}
-      {(Object.keys(SITES) as DailySite[]).map((id) => {
-        const rows = shown.filter((group) => group.site === id);
-        return rows.length > 0 && <div className="section today-site" key={id}>
-          <div className="section-heading"><h2>{SITES[id]}</h2><span className="today-count">{rows.length} เรื่อง</span></div>
-          <ul className="today-list">
-            {rows.map((group) => <li key={group.key} className={group.tracked ? "is-tracked" : ""}>
-              <a href={group.url} target="_blank" rel="noopener noreferrer">
-                <span className="today-title">{group.tracked && <Star size={14} role="img" aria-label="ติดตาม" />}<span>{group.title}</span></span>
-                <span className="today-meta">
-                  {group.free && <span>ตอน {group.free}</span>}
-                  {group.paid && <span className="today-paid"><Lock size={11} role="img" aria-label="ตอนเสียเงิน" /> {group.free ? "" : "ตอน "}{group.paid}</span>}
-                  <time dateTime={group.at}>{time(group.at)} น.</time>
-                  <ExternalLink size={12} aria-hidden="true" />
-                </span>
-              </a>
-              <FollowButton target={group} onFollow={onFollow} />
-            </li>)}
-          </ul>
-        </div>;
-      })}
+      {feed && <SeriesTable rows={groups} search={search} timeLabel="เวลาอัปเดต" when={time} onFollow={onFollow}
+        heading={<strong className="series-day"><CalendarDays size={16} aria-hidden="true" />{fullDay(day)}</strong>}
+        controls={<>
+          <span className="segmented" role="group" aria-label="เลือกวัน">
+            <button type="button" aria-pressed={!yesterday} onClick={() => setYesterday(false)}>วันนี้</button>
+            <button type="button" aria-pressed={yesterday} onClick={() => setYesterday(true)}>เมื่อวาน</button>
+          </span>
+          <button type="button" className="icon-button" aria-label="รีเฟรช" title="รีเฟรช" disabled={loading} onClick={() => void load()}><RefreshCw size={15} className={loading ? "spin" : ""} /></button>
+        </>}
+        emptyTitle="ยังไม่มีอัปเดตที่เก็บได้" emptyDetail="ระบบตรวจฟีดตามรอบของ GitHub Actions ลองกลับมาดูอีกครั้งภายหลัง" />}
       {feed && <p className="section-note">
-        {"กดติดตามเพื่อรับแจ้งเตือนตอนใหม่ของเรื่องนั้นจากเว็บนั้นใน Discord เริ่มจากตอนที่ลงหลังรอบตรวจถัดไป · "}
+        {"กดติดตามเพื่อรับแจ้งเตือนตอนใหม่ของเรื่องนั้นจากเว็บนั้นใน Discord เริ่มจากตอนที่ลงหลังรอบตรวจถัดไป · ดาวหมายถึงเรื่องนี้อยู่ในรายการติดตามแล้ว แม้ติดตามจากเว็บอื่น · "}
         {(Object.keys(SITES) as DailySite[]).map((id) => `${SITES[id]} ตรวจล่าสุด ${feed.checked[id] ? dateTime(feed.checked[id]) : "ยังไม่เคย"}`).join(" · ")}
         {partial && ` · เริ่มเก็บข้อมูลเมื่อ ${dateTime(partial)} ตอนก่อนหน้านั้นจึงไม่แสดง`}
         {" · วันนับตามเวลาที่เว็บลงในเขตเวลาไทย ข้อมูลจาก RSS สาธารณะและ MangaDex API (เฉพาะตอนภาษาอังกฤษ) ส่วน Asura และ Mgeko อ่านจากหน้ารายการของเว็บ โดย Mgeko แสดงเฉพาะตอนล่าสุดของแต่ละเรื่องและเวลาโดยประมาณ"}

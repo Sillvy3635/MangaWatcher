@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -15,18 +16,20 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleHelp,
+  Clock,
   Database,
   Download,
   ExternalLink,
-  FileClock,
-  Filter,
+  Globe,
+  History,
   Languages,
-  GitBranch,
   LayoutDashboard,
-  ListFilter,
+  Library,
   LogOut,
   Menu,
+  PanelLeft,
   Pencil,
+  PencilLine,
   Plus,
   Radio,
   RefreshCw,
@@ -34,17 +37,19 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
-  Sun,
   Trash2,
-  Workflow,
   X,
+  Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import type { OnFollow } from "./FollowButton";
 import { MonthlyCalendar } from "./MonthlyCalendar";
+import { LatestPage } from "./LatestPage";
+import { useStored } from "./lib/useStored";
 import { NewSeriesPage } from "./NewSeriesPage";
+import { WatchlistPage } from "./WatchlistPage";
 import { TodayPage } from "./TodayPage";
 import { api, ApiError, clearSession, cloudMode, getState, importSnapshot, loginUrl } from "./api";
 import {
@@ -69,42 +74,33 @@ type Page =
   | "queue"
   | "calendar"
   | "sources"
-  | "notifications"
   | "logs"
-  | "database"
   | "settings";
 type Icon = typeof LayoutDashboard;
 const navigation: { id: Page; label: string; icon: Icon; group: string }[] = [
-  { id: "dashboard", label: "ภาพรวม", icon: LayoutDashboard, group: "ข้อมูล" },
-  { id: "today", label: "อัปเดตวันนี้", icon: Sun, group: "ข้อมูล" },
+  { id: "today", label: "อัปเดตวันนี้", icon: Zap, group: "ข้อมูล" },
+  { id: "updates", label: "อัปเดตล่าสุด", icon: Clock, group: "ข้อมูล" },
   { id: "discover", label: "เรื่องใหม่", icon: Sparkles, group: "ข้อมูล" },
-  { id: "updates", label: "อัปเดตล่าสุด", icon: Radio, group: "ข้อมูล" },
-  { id: "raw", label: "ติดตามต้นฉบับ", icon: Languages, group: "ข้อมูล" },
-  { id: "library", label: "มังงะทั้งหมด", icon: BookOpen, group: "คลังและงานแปล" },
-  {
-    id: "watchlist",
-    label: "รายการติดตาม",
-    icon: ListFilter,
-    group: "คลังและงานแปล",
-  },
-  { id: "queue", label: "คิวงานแปล", icon: Workflow, group: "คลังและงานแปล" },
-  {
-    id: "calendar",
-    label: "ปฏิทินอัปเดต",
-    icon: CalendarDays,
-    group: "คลังและงานแปล",
-  },
-  { id: "sources", label: "เว็บไซต์ต้นทาง", icon: Filter, group: "ระบบ" },
-  { id: "notifications", label: "การแจ้งเตือน", icon: Bell, group: "ระบบ" },
-  { id: "logs", label: "ประวัติระบบ", icon: FileClock, group: "ระบบ" },
-  { id: "database", label: "ฐานข้อมูล", icon: Database, group: "ระบบ" },
-  { id: "settings", label: "ตั้งค่าระบบ", icon: Settings, group: "ระบบ" },
+  { id: "calendar", label: "ปฏิทินอัปเดต", icon: CalendarDays, group: "ข้อมูล" },
+  { id: "dashboard", label: "ภาพรวม", icon: LayoutDashboard, group: "ข้อมูล" },
+  { id: "library", label: "มังงะทั้งหมด", icon: Library, group: "คลังและงานแปล" },
+  { id: "watchlist", label: "รายการติดตาม", icon: Bell, group: "คลังและงานแปล" },
+  { id: "raw", label: "ติดตามต้นฉบับ", icon: Languages, group: "คลังและงานแปล" },
+  { id: "queue", label: "คิวงานแปล", icon: PencilLine, group: "คลังและงานแปล" },
+  { id: "sources", label: "เว็บไซต์ต้นทาง", icon: Globe, group: "ระบบ" },
+  { id: "logs", label: "ประวัติระบบ", icon: History, group: "ระบบ" },
+  { id: "settings", label: "ตั้งค่า", icon: Settings, group: "" },
 ];
+const homePage: Page = cloudMode ? "today" : "dashboard";
+// Pages with the shared series table use the search box in the top bar.
+const topSearchPages: Page[] = ["today", "updates", "discover", "watchlist"];
 const pageTitle = (page: Page) =>
   navigation.find((item) => item.id === page)?.label || "ภาพรวม";
 const pageFromUrl = (): Page => {
   const value = new URLSearchParams(window.location.search).get("view");
-  return navigation.find((item) => item.id === value)?.id || "dashboard";
+  // These two pages moved into Settings; keep old links working.
+  if (value === "notifications" || value === "database") return "settings";
+  return navigation.find((item) => item.id === value)?.id || homePage;
 };
 const thaiDate = (value?: string | null) =>
   value
@@ -123,26 +119,6 @@ const safeUrl = (value: string) => {
 };
 const csvCell = (value: unknown) =>
   `"${String(value ?? "").replaceAll('"', '""')}"`;
-
-function useStored<T>(key: string, initial: T): [T, (next: T) => void] {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw ? (JSON.parse(raw) as T) : initial;
-    } catch {
-      return initial;
-    }
-  });
-  const save = (next: T) => {
-    setValue(next);
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      /* private browsing */
-    }
-  };
-  return [value, save];
-}
 
 type Column<T> = {
   key: string;
@@ -414,6 +390,8 @@ function App() {
   const [language, setLanguage] = useState<Language>("ALL");
   const [collapsed, setCollapsed] = useStored("mw.sidebar.collapsed", false);
   const [mobileNav, setMobileNav] = useState(false);
+  const [updatesView, setUpdatesView] = useStored<"feed" | "library">("mw.updates.view", "feed");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState<"quick-add" | "manga" | "source" | "website" | "release" | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [mangaId, setMangaId] = useState<number | null>(null);
@@ -438,6 +416,16 @@ function App() {
     const onBack = () => setPage(pageFromUrl());
     window.addEventListener("popstate", onBack);
     return () => window.removeEventListener("popstate", onBack);
+  }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || !searchInput.current) return;
+      if ((event.target as HTMLElement).closest("input, select, textarea, [role=dialog]")) return;
+      event.preventDefault();
+      searchInput.current.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
   const mutate = async (path: string, payload: unknown) => {
     await api(path, payload);
@@ -491,7 +479,7 @@ function App() {
   const navigate = (next: Page) => {
     setPage(next);
     const url = new URL(window.location.href);
-    if (next === "dashboard") url.searchParams.delete("view");
+    if (next === homePage) url.searchParams.delete("view");
     else url.searchParams.set("view", next);
     window.history.pushState(null, "", url);
     setSearch("");
@@ -865,27 +853,24 @@ function App() {
   const filteredReleases = data.releases.filter(
     (r) => language === "ALL" || r.lang === language,
   );
+  const libraryUpdates = !cloudMode || updatesView === "library";
+  const queued = data.tasks.filter((task) => task.stage !== "PUBLISHED").length;
   const headingActions =
-    cloudMode && page === "dashboard" ? (
-      <Button onClick={() => open("quick-add")}><Plus size={15} /> เพิ่มจากลิงก์</Button>
-    ) : page === "library" || page === "watchlist" ? (
-      <div className="row-actions">
-        {cloudMode && <Button onClick={() => open("quick-add")}><Plus size={15} /> เพิ่มจากลิงก์</Button>}
-        <Button variant={cloudMode ? "outline" : "default"} onClick={() => open("manga")}><Plus size={15} /> เพิ่มเรื่องเอง</Button>
-      </div>
+    cloudMode && (page === "library" || page === "watchlist") ? (
+      <Button variant="outline" onClick={() => open("manga")}><Plus size={15} /> เพิ่มเรื่องเอง</Button>
     ) : page === "sources" ? (
       <div className="row-actions">
         <Button onClick={() => open("website")}><Plus size={15} /> เพิ่มเว็บไซต์</Button>
         <Button variant="outline" onClick={() => open("source")}><Plus size={15} /> เพิ่มแหล่งรายเรื่อง</Button>
       </div>
-    ) : page === "updates" ? (
-      <Button onClick={() => open("release")}>
+    ) : page === "updates" && libraryUpdates ? (
+      <Button variant="outline" onClick={() => open("release")}>
         <Plus size={15} /> เพิ่มตอนเอง
       </Button>
     ) : null;
   const searchBar = (
     <div className="filter-bar">
-      <div className="search-wrap">
+      {!topSearchPages.includes(page) && <div className="search-wrap">
         <Search size={16} />
         <Input
           placeholder="ค้นหาทันที..."
@@ -893,10 +878,11 @@ function App() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-      </div>
+      </div>}
       {["updates", "raw"].includes(page) && (
         <select
           className="field-select"
+          aria-label="กรองตามภาษา"
           value={language}
           onChange={(e) => setLanguage(e.target.value as Language)}
         >
@@ -998,38 +984,35 @@ function App() {
           </span>
           <div className="brand-copy">
             <strong>MangaWatcher</strong>
-            <small>ระบบติดตามส่วนตัว</small>
           </div>
-          <Button
-            className="sidebar-toggle"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="ย่อหรือขยายเมนู"
-            onClick={() => setCollapsed(!collapsed)}
-          >
-            {collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
-          </Button>
         </div>
         <nav aria-label="เมนูหลัก">
           {navigation.map((item, index) => (
-            <div key={item.id}>
-              {index === 0 || navigation[index - 1].group !== item.group ? (
+            <div key={item.id} className={item.group ? undefined : "nav-bottom"}>
+              {item.group && navigation[index - 1]?.group !== item.group ? (
                 <span className="nav-group">{item.group}</span>
               ) : null}
               <button
                 title={item.label}
                 className={`nav-item ${page === item.id ? "active" : ""}`}
+                aria-current={page === item.id ? "page" : undefined}
                 onClick={() => navigate(item.id)}
               >
-                <item.icon size={17} />
+                <item.icon size={18} />
                 <span>{item.label}</span>
+                {item.id === "queue" && queued > 0 && <span className="count-pill">{queued}</span>}
               </button>
             </div>
           ))}
         </nav>
         <div className="sidebar-footer">
-          <span className="status-dot" /> Local MVP{" "}
-          <small>ข้อมูลอยู่ในเครื่องของคุณ</small>
+          <div>
+            <span><i className={`status-dot ${connected ? "" : "is-off"}`} />{connected ? "เชื่อมต่อแล้ว" : "ไม่เชื่อมต่อ"}</span>
+            <small>{cloudMode ? `ตรวจล่าสุด ${thaiDate(data.sources.map((s) => s.checked || "").sort().at(-1))}` : "ข้อมูลอยู่ในเครื่องของคุณ"}</small>
+          </div>
+          {cloudMode && connected && <Button variant="ghost" size="icon" aria-label="ออกจากระบบ" title="ออกจากระบบ" onClick={() => {
+            void api("logout", {}).catch(() => {}).finally(() => { clearSession(); window.location.reload(); });
+          }}><LogOut size={16} /></Button>}
         </div>
       </aside>
       {mobileNav && (
@@ -1041,46 +1024,31 @@ function App() {
       )}
       <div className="main-column">
         <header className="topbar">
-          <div className="topbar-left">
-            <Button
-              className="mobile-menu"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="เปิดเมนู"
-              onClick={() => setMobileNav(true)}
-            >
-              <Menu size={19} />
-            </Button>
-            <span className="breadcrumb">
-              MangaWatcher <ChevronRight size={14} /> {pageTitle(page)}
-            </span>
-          </div>
-          <div className="top-status">
-            <Badge className={connected ? "badge-success" : "badge-error"}>
-              <span className="status-dot" />{" "}
-              {connected ? (cloudMode ? "Cloud API เชื่อมต่อ" : "Local API เชื่อมต่อ") : "ไม่เชื่อมต่อ"}
-            </Badge>
-            <Badge className="badge-muted">
-              <Database size={13} /> {cloudMode ? "GitHub Private JSON" : "SQLite ในเครื่อง"}
-            </Badge>
-            <Badge className="badge-muted">
-              <GitBranch size={13} /> {cloudMode && connected ? "GitHub เชื่อมต่อ" : "GitHub ยังไม่เชื่อม"}
-            </Badge>
-            {cloudMode && <Badge className="badge-muted">
-              <Activity size={13} /> ล่าสุดที่บันทึก: {thaiDate(data.sources.map(s => s.checked || "").sort().at(-1))}
-            </Badge>}
-            {cloudMode && connected && <Button variant="outline" size="sm" onClick={() => {
-              void api("logout", {}).catch(() => {}).finally(() => { clearSession(); window.location.reload(); });
-            }}><LogOut size={14} /> ออกจากระบบ</Button>}
-          </div>
+          <Button className="mobile-menu" variant="ghost" size="icon" aria-label="เปิดเมนู" onClick={() => setMobileNav(true)}>
+            <Menu size={20} />
+          </Button>
+          <Button className="sidebar-toggle" variant="ghost" size="icon" aria-label="ย่อหรือขยายเมนู" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+            <PanelLeft size={18} />
+          </Button>
+          <h1>{pageTitle(page)}</h1>
+          {topSearchPages.includes(page) && <div className="top-search">
+            <Search size={16} aria-hidden="true" />
+            <Input ref={searchInput} type="search" placeholder="ค้นหาชื่อเรื่อง..." aria-label="ค้นหาชื่อเรื่อง" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <kbd aria-hidden="true">/</kbd>
+          </div>}
+          <Button className="top-bell" variant="ghost" size="icon" aria-label="ตั้งค่าการแจ้งเตือน" title="ตั้งค่าการแจ้งเตือน" onClick={() => navigate("settings")}>
+            <Bell size={18} />
+          </Button>
+          <Button className="top-add" aria-label="เพิ่มเรื่อง" onClick={() => open(cloudMode ? "quick-add" : "manga")}>
+            <Plus size={17} /><span>เพิ่มเรื่อง</span>
+          </Button>
         </header>
         <main className="main-content">
-          <div className="page-heading">
-            <div>
-              <p className="eyebrow">MANGAWATCHER / {pageTitle(page)}</p>
-              <h1>{pageTitle(page)}</h1>
-              <p>{page === "today" ? "ทุกเรื่องที่ Thunder Scans, QiManga, Mgeko, Asura Scans และ MangaDex ลงในวันนั้น เรื่องที่ติดตามอยู่บนสุด" : page === "discover" ? "เรื่องที่ Thunder Scans, QiManga, Mgeko, Asura Scans และ MangaDex เพิ่งเริ่มลงตอนแรก" : "จัดการข้อมูลมังงะและงานแปลจากแหล่งที่คุณเพิ่มไว้"}</p>
-            </div>
+          {(headingActions || !cloudMode || page === "updates") && <div className="page-actions">
+            {cloudMode && page === "updates" && <span className="segmented" role="group" aria-label="แหล่งของรายการ">
+              <button type="button" aria-pressed={!libraryUpdates} onClick={() => setUpdatesView("feed")}>ทุกเว็บไซต์</button>
+              <button type="button" aria-pressed={libraryUpdates} onClick={() => setUpdatesView("library")}>ในคลังของฉัน</button>
+            </span>}
             <div className="heading-actions">
               {headingActions}
               {!cloudMode && <Button
@@ -1092,7 +1060,7 @@ function App() {
                 {data.busy ? "กำลังตรวจ..." : "ตรวจตอนใหม่"}
               </Button>}
             </div>
-          </div>
+          </div>}
           {error && (
             <div role="alert" className="alert-error">
               {cloudMode ? error : `เชื่อมต่อ API ไม่ได้: ${error} · เปิด python server.py ก่อนใช้งาน`}
@@ -1152,7 +1120,7 @@ function App() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => navigate("updates")}
+                  onClick={() => { setUpdatesView("library"); navigate("updates"); }}
                 >
                   ดูทั้งหมด <ChevronRight size={15} />
                 </Button>,
@@ -1180,8 +1148,9 @@ function App() {
               )}
             </>
           )}
-          {page === "today" && <TodayPage manga={data.manga} sources={data.sources} onFollow={follow} />}
-          {(page === "updates" || page === "raw") &&
+          {page === "today" && <TodayPage manga={data.manga} sources={data.sources} queued={queued} search={search} onFollow={follow} />}
+          {page === "updates" && !libraryUpdates && <LatestPage manga={data.manga} sources={data.sources} search={search} onFollow={follow} />}
+          {((page === "updates" && libraryUpdates) || page === "raw") &&
             section(
               page === "raw" ? "ตอนต้นฉบับที่ตรวจพบ" : "ตอนจากทุกแหล่ง",
               <>
@@ -1198,27 +1167,34 @@ function App() {
                 />
               </>,
             )}
-          {(page === "library" || page === "watchlist") &&
+          {page === "watchlist" && (connected || data.manga.length > 0) && <WatchlistPage
+            data={data}
+            search={search}
+            latest={latest}
+            languageBadge={languageBadge}
+            onFollow={follow}
+            onUntrack={(ids) => mutate("bulk-track", { ids, tracked: false }).catch((e) => setNotice((e as Error).message))}
+            onEdit={(id) => open("manga", id)}
+            onAddSource={(id) => open("source", undefined, id)}
+            onDelete={(id) => void remove("manga", id)}
+          />}
+          {page === "library" &&
             section(
-              page === "watchlist" ? "เรื่องที่ติดตาม" : "คลังมังงะ",
+              "คลังมังงะ",
               <>
                 {searchBar}
                 <DenseTable
                   id={page}
-                  rows={
-                    page === "watchlist"
-                      ? data.manga.filter((m) => m.tracked)
-                      : data.manga
-                  }
+                  rows={data.manga}
                   columns={mangaColumns}
                   search={search}
                   bulk={{
-                    label: page === "watchlist" ? "เลิกติดตาม" : "ติดตาม",
+                    label: "ติดตาม",
                     run: async (ids) => {
                       try {
                         await mutate("bulk-track", {
                           ids,
-                          tracked: page === "library",
+                          tracked: true,
                         });
                       } catch (e) {
                         setNotice((e as Error).message);
@@ -1228,7 +1204,7 @@ function App() {
                 />
               </>,
             )}
-          {page === "discover" && <NewSeriesPage manga={data.manga} sources={data.sources} onFollow={follow} />}
+          {page === "discover" && <NewSeriesPage manga={data.manga} sources={data.sources} search={search} onFollow={follow} />}
           {page === "queue" &&
             section(
               "คิวงานแปลรายตอน",
@@ -1242,7 +1218,7 @@ function App() {
                 />
                 <p className="section-note">
                   ตอน RAW ใหม่ของเรื่องที่ติดตามจะเข้าคิวตาม release ID
-                  ของต้นทางโดยอัตโนมัติ ตอนเดิมหรือ ENG เพิ่มเข้าคิวได้จากหน้าอัปเดตล่าสุด
+                  ของต้นทางโดยอัตโนมัติ ตอนเดิมหรือ ENG เพิ่มเข้าคิวได้จากหน้าอัปเดตล่าสุด แถบ "ในคลังของฉัน"
                   ไม่มีการรวมตอนที่กำกวมข้ามเว็บไซต์อัตโนมัติ
                 </p>
               </>,
@@ -1289,14 +1265,6 @@ function App() {
               )}
             </>
           )}
-          {page === "notifications" &&
-            section(
-              "ช่องทางแจ้งเตือน",
-              empty(
-                "Discord ผ่าน GitHub Actions",
-                "ตั้ง MW_DISCORD_WEBHOOK_URL ใน GitHub Actions Secrets เพื่อแจ้งเฉพาะตอนใหม่ของเรื่องที่ติดตาม หลัง Worker บันทึกข้อมูลสำเร็จ ตรวจการเชื่อมต่อด้วย Run workflow → test_discord; Telegram และ Push ยังไม่พร้อมใช้งาน",
-              ),
-            )}
           {page === "logs" &&
             section(
               "ประวัติการตรวจ 100 รายการล่าสุด",
@@ -1341,8 +1309,46 @@ function App() {
                 ]}
               />,
             )}
-          {page === "database" &&
-            section(
+          {page === "settings" && (
+            <>
+              {section(
+              "ช่องทางแจ้งเตือน",
+              empty(
+                "Discord ผ่าน GitHub Actions",
+                "ตั้ง MW_DISCORD_WEBHOOK_URL ใน GitHub Actions Secrets เพื่อแจ้งเฉพาะตอนใหม่ของเรื่องที่ติดตาม หลัง Worker บันทึกข้อมูลสำเร็จ ตรวจการเชื่อมต่อด้วย Run workflow → test_discord; Telegram และ Push ยังไม่พร้อมใช้งาน",
+              ),
+            )}
+              {section(
+                "การตรวจสอบอัตโนมัติ",
+                <div className="settings-panel">
+                  <label htmlFor="refresh-mode">ขอบเขตการตรวจ</label>
+                  <select
+                    id="refresh-mode"
+                    className="field-select"
+                    value={data.refresh_mode}
+                    onChange={(e) =>
+                      action("settings", { refresh_mode: e.target.value })
+                    }
+                  >
+                    <option value="all">ทุกเรื่องที่ผูกแหล่งข้อมูล</option>
+                    <option value="tracked">เฉพาะเรื่องที่ติดตาม</option>
+                  </select>
+                  <p>
+                    {cloudMode ? "ตรวจตามรอบ GitHub Actions; เวลาล่าสุดในหน้าเว็บมาจากข้อมูลที่ Worker บันทึก ไม่ใช่สถานะ Actions แบบสด" : "Scheduler local ทำงานขณะเปิดโปรแกรม; Notifier Bridge ใช้เฉพาะ Cloud"}
+                  </p>
+                </div>,
+              )}
+              {section(
+                "ความปลอดภัย",
+                <div className="source-strip">
+                  <span>
+                    <ShieldCheck size={16} /> Local API ผูก 127.0.0.1 เท่านั้น
+                  </span>
+                  <span>ไม่ใส่ token ใน frontend</span>
+                  <span>{cloudMode ? "GitHub OAuth จำกัดเฉพาะเจ้าของ" : "Local API ไม่เปิดสู่อินเทอร์เน็ต"}</span>
+                </div>,
+              )}
+              {section(
               cloudMode ? "ข้อมูลส่วนตัวออนไลน์" : "ข้อมูลในเครื่อง",
               <div className="database-panel">
                 <div>
@@ -1378,38 +1384,6 @@ function App() {
                 </p>
               </div>,
             )}
-          {page === "settings" && (
-            <>
-              {section(
-                "การตรวจสอบอัตโนมัติ",
-                <div className="settings-panel">
-                  <label htmlFor="refresh-mode">ขอบเขตการตรวจ</label>
-                  <select
-                    id="refresh-mode"
-                    className="field-select"
-                    value={data.refresh_mode}
-                    onChange={(e) =>
-                      action("settings", { refresh_mode: e.target.value })
-                    }
-                  >
-                    <option value="all">ทุกเรื่องที่ผูกแหล่งข้อมูล</option>
-                    <option value="tracked">เฉพาะเรื่องที่ติดตาม</option>
-                  </select>
-                  <p>
-                    {cloudMode ? "ตรวจตามรอบ GitHub Actions; เวลาล่าสุดในหน้าเว็บมาจากข้อมูลที่ Worker บันทึก ไม่ใช่สถานะ Actions แบบสด" : "Scheduler local ทำงานขณะเปิดโปรแกรม; Notifier Bridge ใช้เฉพาะ Cloud"}
-                  </p>
-                </div>,
-              )}
-              {section(
-                "ความปลอดภัย",
-                <div className="source-strip">
-                  <span>
-                    <ShieldCheck size={16} /> Local API ผูก 127.0.0.1 เท่านั้น
-                  </span>
-                  <span>ไม่ใส่ token ใน frontend</span>
-                  <span>{cloudMode ? "GitHub OAuth จำกัดเฉพาะเจ้าของ" : "Local API ไม่เปิดสู่อินเทอร์เน็ต"}</span>
-                </div>,
-              )}
             </>
           )}
         </main>

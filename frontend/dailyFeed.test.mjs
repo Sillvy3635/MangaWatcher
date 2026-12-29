@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chapterRanges, dayKey, groupDay, listNewSeries, sortSeries } from "./src/dailyFeed.mjs";
+import { chapterRanges, coverUrls, dayKey, groupDay, listNewSeries, sortSeries } from "./src/dailyFeed.mjs";
 
 const item = (over) => ({ site: "thunder", title: "Other", slug: "other", chapter: "1", url: "https://en-thunderscans.com/other-chapter-1", premium: false, at: "2026-12-27T03:00:00+00:00", ...over });
 
@@ -82,4 +82,12 @@ test("rows sort by newest, tracked first or title without changing the input", (
 test("new series rows separate free and paid opening chapters", () => {
   const rows = listNewSeries([item({}), item({ title: "Paid", slug: "paid", premium: true })], 0, [], []);
   assert.deepEqual(rows.map((row) => [row.title, row.free, row.paid]), [["Other", "1", ""], ["Paid", "", "1"]]);
+});
+
+test("covers prefer the row's own site, then the same title elsewhere", () => {
+  const covers = { "asura:solo": "a", "mgeko:solo": "m", "qi:other": "q" };
+  assert.deepEqual(coverUrls(covers, ["mgeko"], ["Solo"]), ["m", "a"]);
+  assert.deepEqual(coverUrls(covers, ["thunder"], ["Solo [Novel]"]), ["a", "m"]);
+  assert.deepEqual(coverUrls(covers, [], ["Missing", "", "Other"]), ["q"]);
+  assert.deepEqual(coverUrls(undefined, ["qi"], ["Solo"]), []);
 });

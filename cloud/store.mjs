@@ -36,10 +36,18 @@ export async function readSnapshot(config, fetcher = fetch) {
 
 const DAILY_HOSTS = { thunder: 'en-thunderscans.com', qi: 'qimanga.com', mgeko: 'www.mgeko.cc', asura: 'asurascans.com', mangadex: 'mangadex.org' }
 
+// Image hosts of the cover links the worker keeps; Thunder has none.
+const COVER_HOSTS = { asura: 'cdn.asurascans.com', qi: 'media.qimanga.com', mgeko: 'imgsrv5.com', mangadex: 'uploads.mangadex.org' }
+const cleanCovers = covers => Object.fromEntries(Object.entries(covers ?? {}).filter(([key, value]) => {
+  const site = key.split(':', 1)[0]
+  if (!Object.hasOwn(COVER_HOSTS, site) || typeof value !== 'string') return false
+  try { const url = new URL(value); return url.protocol === 'https:' && url.host === COVER_HOSTS[site] && !url.username && !url.password } catch { return false }
+}))
+
 /** Read the worker's daily digest file; keep only well-formed entries on the expected hosts. */
 export async function readDaily(env = process.env, fetcher = fetch) {
   const response = await github(storeConfig({ ...env, MW_DATA_PATH: env.MW_DIGEST_PATH || 'daily-digest.json' }), 'GET', null, fetcher)
-  if (response.status === 404) return { started: null, checked: {}, items: [], newSeries: [] }
+  if (response.status === 404) return { started: null, checked: {}, items: [], newSeries: [], covers: {} }
   if (!response.ok) throw new StoreError('อ่านอัปเดตรายวันไม่สำเร็จ')
   const file = await response.json()
   let state
@@ -49,7 +57,7 @@ export async function readDaily(env = process.env, fetcher = fetch) {
     if (!item || !Object.hasOwn(DAILY_HOSTS, item.site) || ![item.title, item.slug, item.chapter, item.url, item.at].every(value => typeof value === 'string') || Number.isNaN(Date.parse(item.at))) return false
     try { const url = new URL(item.url); return url.protocol === 'https:' && url.host === DAILY_HOSTS[item.site] && !url.username && !url.password } catch { return false }
   }).map(({ site, title, slug, chapter, url, premium, at }) => ({ site, title, slug, chapter, url, premium: premium === true, at }))
-  return { started: state.started ?? null, checked: state.watermarks ?? {}, items: clean(state.items), newSeries: clean(state.new_series) }
+  return { started: state.started ?? null, checked: state.watermarks ?? {}, items: clean(state.items), newSeries: clean(state.new_series), covers: cleanCovers(state.covers) }
 }
 
 export async function writeSnapshot(config, snapshot, sha, fetcher = fetch) {
@@ -63,4 +71,19 @@ export async function writeSnapshot(config, snapshot, sha, fetcher = fetch) {
   if (!response.ok) throw new StoreError('บันทึกคลังข้อมูลไม่สำเร็จ')
   const result = await response.json()
   return result.content?.sha || null
+}
+
+const MAX_COVER = 1_000_000
+/** Fetch one MangaDex thumbnail for the owner. MangaDex does not allow hotlinking, so the page cannot load it directly. */
+export async function readCover(path, fetcher = fetch) {
+  if (!/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(?:jpe?g|png|gif|webp)\.256\.jpg$/.test(path)) throw new StoreError('ลิงก์ปกไม่ถูกต้อง', 400)
+  let response
+  try {
+    response = await fetcher(`https://${COVER_HOSTS.mangadex}/covers/${path}`, { redirect: 'error', signal: AbortSignal.timeout(8000), headers: { 'User-Agent': 'MangaWatcher-cloud' } })
+  } catch { throw new StoreError('โหลดปกไม่สำเร็จ') }
+  const type = response.headers.get('content-type') || ''
+  if (!response.ok || !/^image\/(?:jpeg|png|webp|gif)$/.test(type) || Number(response.headers.get('content-length')) > MAX_COVER) throw new StoreError('โหลดปกไม่สำเร็จ')
+  const body = await response.arrayBuffer()
+  if (body.byteLength > MAX_COVER) throw new StoreError('โหลดปกไม่สำเร็จ')
+  return { type, body }
 }

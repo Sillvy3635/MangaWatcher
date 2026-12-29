@@ -63,6 +63,14 @@ export function listNewSeries(items, since, manga, sources) {
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
+/** Cover links for any of the names: the given sites first, then the other sites' covers of the same title. */
+export function coverUrls(covers, sites, names) {
+  // Same rule as _cover_name in daily_digest.py.
+  const keys = names.map((name) => name.replace(/\s*\[novel\]/gi, "")).filter(Boolean).map((name) => titleKey(name) || name);
+  const order = [...new Set([...sites, "asura", "qi", "mangadex", "mgeko"])];
+  return [...new Set(order.flatMap((site) => keys.map((key) => covers?.[`${site}:${key}`])).filter(Boolean))];
+}
+
 /** Order rows by newest, tracked first then newest, or title. */
 export function sortSeries(rows, order) {
   const newest = (a, b) => Date.parse(b.at) - Date.parse(a.at);

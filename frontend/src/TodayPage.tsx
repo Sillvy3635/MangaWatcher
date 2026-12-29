@@ -41,7 +41,7 @@ export function TodayPage({ manga, sources, queued, search, onFollow }: { manga:
       </div>
       {error && <div role="alert" className="alert-error">โหลดอัปเดตรายวันไม่สำเร็จ: {error}</div>}
       {!feed && !error && <p className="section-note" role="status">กำลังโหลด...</p>}
-      {feed && <SeriesTable rows={groups} search={search} timeLabel="เวลาอัปเดต" when={time} onFollow={onFollow}
+      {feed && <SeriesTable rows={groups} covers={feed.covers} search={search} timeLabel="เวลาอัปเดต" when={time} onFollow={onFollow}
         heading={<strong className="series-day"><CalendarDays size={16} aria-hidden="true" />{fullDay(day)}</strong>}
         controls={<>
           <span className="segmented" role="group" aria-label="เลือกวัน">

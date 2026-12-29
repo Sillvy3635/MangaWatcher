@@ -1,6 +1,6 @@
 import { authConfig, finishLogin, getSession, logout, requireMutation, startLogin } from '../../cloud/auth.mjs'
 import { applyMutation, toState, validateSnapshot } from '../../cloud/model.mjs'
-import { readDaily, readSnapshot, storeConfig, StoreError, writeSnapshot } from '../../cloud/store.mjs'
+import { readCover, readDaily, readSnapshot, storeConfig, StoreError, writeSnapshot } from '../../cloud/store.mjs'
 
 export const config = { path: '/api/*', rateLimit: { windowLimit: 120, windowSize: 60, aggregateBy: ['ip', 'domain'] } }
 const MUTATIONS = new Set(['quick-add', 'follow', 'manga', 'source', 'website', 'release', 'task', 'bulk-track', 'settings', 'delete'])
@@ -71,6 +71,10 @@ export default async function handler(request) {
     if (request.method === 'GET' && (route === 'state' || route === 'export')) {
       const { snapshot, sha } = await readSnapshot(storeConfig())
       return reply(200, route === 'state' ? toState(snapshot) : snapshot, { ETag: `"${sha}"` })
+    }
+    if (request.method === 'GET' && route.startsWith('cover/')) {
+      const { type, body } = await readCover(route.slice('cover/'.length))
+      return withCors(new Response(body, { headers: { ...baseHeaders, 'Content-Type': type, 'Cache-Control': 'private, max-age=604800, immutable' } }), request, auth)
     }
     if (request.method === 'GET' && route === 'daily') return reply(200, await readDaily())
     return reply(404, { error: 'ไม่พบ endpoint' })

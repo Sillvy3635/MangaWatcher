@@ -45,6 +45,11 @@ KEEP_WEB_ONLY = timedelta(hours=48)
 KEEP_NEW_MANGADEX = timedelta(days=31)
 ASURA_HOST = 'asurascans.com'
 ASURA_LIST = f'https://{ASURA_HOST}/comics'
+MANGADEX_SERIES = 'https://api.mangadex.org/manga'
+COVER_BATCH = 50
+MAX_COVER_BATCHES = 6
+# Only cover links are kept; this worker never downloads an image. Thunder's feed has no covers.
+COVER_HOSTS = {'asura': 'cdn.asurascans.com', 'qi': 'media.qimanga.com', 'mgeko': 'imgsrv5.com', 'mangadex': 'uploads.mangadex.org'}
 # Mgeko only shows relative ages, which are too coarse to place anything older than a day.
 FIRST_READ = timedelta(hours=24)
 AGE_UNITS = {'s': 1, 'm': 60, 'h': 3600, 'd': 86400, 'w': 604800, 'mo': 2592000, 'y': 31536000}
@@ -103,6 +108,19 @@ def write_state(env, state, sha, store_url, requester):
     return json.loads(raw)['content']['sha']
 
 
+def _cover(site, value):
+    """Return {'cover': link} for a plain image link on that site's own image host, else {}."""
+    host = re.escape(COVER_HOSTS.get(site, ''))
+    valid = host and isinstance(value, str) and len(value) <= 300 and '..' not in value and re.fullmatch(rf'https://{host}/[\w%./~-]+', value, re.ASCII)
+    return {'cover': value} if valid else {}
+
+
+def _cover_name(title):
+    """Title part of a cover key; a novel uses the cover of the comic with the same title."""
+    title = re.sub(r'\s*\[novel\]', '', title, flags=re.I)
+    return _title_key(title) or title
+
+
 def parse_feed(raw, site, now):
     """Return every chapter entry on the expected host; no title filtering."""
     if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():
@@ -128,9 +146,11 @@ def parse_feed(raw, site, now):
         else:
             slug = path.split('/')[2] if path.startswith('/series/') else ''
         published = date_iso(node.findtext('pubDate')) or now.isoformat(timespec='seconds')
+        image = node.find('enclosure')
         result.append({'site': site, 'title': (title or full)[:200], 'slug': slug[:200],
                        'chapter': normalize(match[2]) if match else '', 'url': 'https://' + host + path,
-                       'premium': '(premium)' in full.casefold(), 'at': published, 'sent': False})
+                       'premium': '(premium)' in full.casefold(), 'at': published, 'sent': False,
+                       **_cover(site, image.get('url') if image is not None else None)})
     return result
 
 
@@ -158,10 +178,12 @@ def _mgeko_items(raw, now, block, chapter_pattern):
             continue
         number = re.match(r'\d+(?:[.-]\d+)?', chapter['number'].strip())
         path = chapter.groupdict().get('path') or f'/manga/{series[1]}/'
+        image = re.search(r'<img\b[^>]*\ssrc="([^"]+)"', part)
         result.append({'site': 'mgeko', 'title': ' '.join(unescape(title[1]).split())[:200], 'slug': series[1][:200],
                        'chapter': normalize(number[0].replace('-', '.')) if number else '',
                        'url': f'https://{MGEKO_HOST}{path}', 'premium': False,
-                       'at': (now - age).isoformat(timespec='seconds'), 'sent': False})
+                       'at': (now - age).isoformat(timespec='seconds'), 'sent': False,
+                       **_cover('mgeko', unescape(image[1]) if image else None)})
     if not result:
         raise ValueError('อ่านรายการจาก Mgeko ไม่ได้ หน้าเว็บอาจเปลี่ยนรูปแบบ')
     return result
@@ -204,7 +226,8 @@ def parse_asura(raw, now):
         # Early access ends on its own; a paid chapter without an end date stays locked.
         locked = _when(until) > now if until else bool(entry.get('is_premium'))
         result.append({'site': 'asura', 'title': ' '.join(title.split())[:200], 'slug': slug[:200], 'chapter': normalize(number),
-                       'url': f'https://{ASURA_HOST}{path}/chapter/{normalize(number)}', 'premium': locked, 'at': published, 'sent': False})
+                       'url': f'https://{ASURA_HOST}{path}/chapter/{normalize(number)}', 'premium': locked, 'at': published, 'sent': False,
+                       **_cover('asura', entry.get('comic_cover'))})
     if not result:
         raise ValueError('อ่านรายการจาก Asura ไม่ได้ หน้าเว็บอาจเปลี่ยนรูปแบบ')
     return result
@@ -323,7 +346,9 @@ def note_mgeko_added(state, now, requester):
     status, raw = requester(MGEKO_ADDED)
     if status != 200:
         raise RuntimeError('รายการเรื่องใหม่ Mgeko HTTP %s' % status)
-    for item in parse_mgeko_added(raw, now):
+    found = parse_mgeko_added(raw, now)
+    note_covers(state, found)
+    for item in found:
         _remember(state.setdefault('new_series', {}), item)
 
 
@@ -344,6 +369,55 @@ def note_new_series(state, items, now):
             del known[key]
 
 
+def note_covers(state, items):
+    """Move cover links out of the entries into one shared table keyed by site and title."""
+    covers = state.setdefault('covers', {})
+    for item in items:
+        cover = item.pop('cover', None)
+        if cover:
+            covers[item['site'] + ':' + _cover_name(item['title'])] = cover
+
+
+def note_mangadex_covers(state, followed, requester, pause):
+    """Ask the MangaDex API for the covers still missing; chapter lists do not include them."""
+    covers, missing = state.setdefault('covers', {}), {}
+    entries = [(item['slug'], item['title']) for table in (state['items'], state['new_series'])
+               for item in table.values() if item['site'] == 'mangadex']
+    for slug, title in followed + entries:
+        key = 'mangadex:' + _cover_name(title)
+        if key not in covers and re.fullmatch(r'[0-9a-f-]{36}', slug):
+            missing.setdefault(slug, set()).add(key)
+    slugs = list(missing)[:COVER_BATCH * MAX_COVER_BATCHES]
+    for start in range(0, len(slugs), COVER_BATCH):
+        pause(1)
+        batch = slugs[start:start + COVER_BATCH]
+        status, raw = requester(MANGADEX_SERIES + '?' + urlencode([('limit', COVER_BATCH), ('includes[]', 'cover_art')] + [('ids[]', slug) for slug in batch]))
+        if status != 200:
+            raise RuntimeError('ปก MangaDex HTTP %s' % status)
+        for manga in json.loads(raw)['data']:
+            art = next((link['attributes'] for link in manga['relationships'] if link['type'] == 'cover_art' and link.get('attributes')), {})
+            found = _cover('mangadex', f"https://{COVER_HOSTS['mangadex']}/covers/{manga['id']}/{art.get('fileName')}.256.jpg") if art.get('fileName') else {}
+            for key in missing.get(manga['id'], ()) if found else ():
+                covers[key] = found['cover']
+
+
+def prune_covers(state, names):
+    """Keep covers only for titles still listed or tracked."""
+    wanted = {_cover_name(item['title']) for table in (state['items'], state['new_series']) for item in table.values()} | set(names)
+    state['covers'] = {key: url for key, url in state.setdefault('covers', {}).items() if key.split(':', 1)[1] in wanted}
+
+
+def tracked_mangadex(snapshot):
+    """Return (series id, title) of tracked series that have a MangaDex source."""
+    titles = {row['id']: row['title'] for row in snapshot['tables']['manga'] if row['tracked']}
+    found = []
+    for source in snapshot['tables']['sources']:
+        match = re.match(r'https://(?:www\.)?mangadex\.org/title/([0-9a-f-]{36})(?:/|$)', source['url'], re.I)
+        if match and source['manga_id'] in titles:
+            found.append((match[1].lower(), titles[source['manga_id']]))
+    return found
+
+
 def trim_mangadex(state):
     """Drop the oldest MangaDex entries when the file nears its limit; return how many."""
     def size(value):
@@ -360,7 +434,7 @@ def trim_mangadex(state):
     return dropped
 
 
-def collect(state, now, requester, pause=time.sleep):
+def collect(state, now, requester, pause=time.sleep, names=(), followed=()):
     """Merge unseen feed entries. One failing site does not block the other."""
     added, errors = 0, {}
     started = _when(state['started'])
@@ -380,6 +454,7 @@ def collect(state, now, requester, pause=time.sleep):
         except Exception as exc:
             errors[site] = str(exc)[:200]
             continue
+        note_covers(state, found)
         note_new_series(state, found, now)
         for item in found:
             key = _key(item)
@@ -399,8 +474,15 @@ def collect(state, now, requester, pause=time.sleep):
         web_only = item['site'] not in DISCORD_SITES
         if (item['sent'] or web_only) and now - _when(item['at']) > (KEEP_WEB_ONLY if web_only else KEEP_SENT):
             del state['items'][key]
+    try:
+        note_mangadex_covers(state, list(followed), requester, pause)
+    except Exception as exc:
+        # A missing cover only leaves the placeholder icon.
+        errors['mangadex_covers'] = str(exc)[:200]
+    prune_covers(state, names)
     if trim_mangadex(state):
         errors['size'] = 'ไฟล์ใกล้เต็ม จึงตัดรายการ MangaDex ที่เก่าที่สุดออก'
+        prune_covers(state, names)
     return added, errors
 
 
@@ -489,7 +571,7 @@ def run(env, webhook, snapshot, store_url, requester, feed_requester=None, now=N
     """
     now = now or datetime.now(timezone.utc)
     state, sha = read_state(env, now, store_url, requester)
-    added, errors = collect(state, now, feed_requester or requester, pause)
+    added, errors = collect(state, now, feed_requester or requester, pause, tracked_index(snapshot)[0], tracked_mangadex(snapshot))
     cutoff = last_cutoff(now)
     messages = build_messages(state, snapshot, cutoff, errors) if _when(state['sent_until']) < cutoff else []
     result = {'collected': added, 'messages': len(messages)}

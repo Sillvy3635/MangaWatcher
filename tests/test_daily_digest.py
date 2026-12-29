@@ -7,6 +7,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from unittest.mock import patch
+from urllib.parse import parse_qsl
 from xml.sax.saxutils import escape
 
 import cloud_worker
@@ -88,6 +89,7 @@ class World:
         self.added = mgeko_added(('Ancient', 'ancient', 'Ch. 9 &nbsp;&#183;&nbsp; 2 years ago'))
         self.asura = asura_page(('Ancient', 'ancient', '6e0e08db', 9, datetime(2020, 1, 1, tzinfo=UTC), {}))
         self.dex = [mangadex((1, 1, {'en': 'Ancient'}, [], '9', datetime(2020, 1, 1, tzinfo=UTC)))]
+        self.dex_covers = {}
         self.fetched, self.broken_pages, self.broken_status = [], (), 404
 
     def request(self, url, method='GET', body=None, token=None, tries=3):
@@ -111,6 +113,11 @@ class World:
         if url.startswith(dd.MANGADEX_CHAPTERS):
             page = int(re.search(r'offset=(\d+)', url)[1]) // dd.MANGADEX_PAGE
             return (503, b'') if self.dex is None else (200, self.dex[page] if page < len(self.dex) else mangadex())
+        if url.startswith(dd.MANGADEX_SERIES + '?'):
+            if self.dex_covers is None:
+                return 503, b''
+            ids = [value for name, value in parse_qsl(url.split('?', 1)[1]) if name == 'ids[]']
+            return 200, json.dumps({'data': [{'id': i, 'relationships': [{'type': 'cover_art', 'attributes': {'fileName': self.dex_covers[i]}}]} for i in ids if i in self.dex_covers]}).encode()
         if url == dd.ASURA_LIST:
             return (403, b'') if self.asura is None else (200, self.asura)
         if url == dd.MGEKO_ADDED:
@@ -347,6 +354,44 @@ class DailyDigestTests(unittest.TestCase):
         self.assertEqual(world.state['items'], {})
         world.run(BEFORE + timedelta(days=32))
         self.assertEqual(world.state['new_series'], {})
+
+    def test_covers_come_from_each_site_and_never_enter_entries_or_discord(self):
+        world, at = World(), BEFORE - timedelta(hours=1)
+        world.asura = asura_page(('Asura One', 'asura-one', '6e0e08db', 5, at, {'comic_cover': 'https://cdn.asurascans.com/covers/one.webp'}),
+                                 ('Bad Host', 'bad-host', '6e0e08db', 5, at, {'comic_cover': 'https://evil.test/one.webp'}))
+        world.mgeko = [mgeko_updates(('Mgeko One', 'mgeko-one', 3, '1h ago')).replace(b'aria-label="Mgeko One"></a>', b'><img loading="lazy" src="https://imgsrv5.com/a/one.jpg" alt=""></a>')]
+        world.feeds['qi'] = rss(qi('Qi One', 'qi-one', 2, at)).replace(b'</item>', b'<enclosure url="https://media.qimanga.com/one.webp" type="image/jpeg" length="0" /></item>')
+        world.dex = [mangadex((1, 11, {'en': 'Dex One'}, [], '4', at), (2, 12, {'en': 'No Cover'}, [], '4', at))]
+        world.dex_covers = {dex_id(11): 'art.png'}
+        self.assertNotIn('errors', world.run(BEFORE))
+        self.assertEqual(world.state['covers'], {
+            'asura:asuraone': 'https://cdn.asurascans.com/covers/one.webp', 'mgeko:mgekoone': 'https://imgsrv5.com/a/one.jpg',
+            'qi:qione': 'https://media.qimanga.com/one.webp', 'mangadex:dexone': f'https://uploads.mangadex.org/covers/{dex_id(11)}/art.png.256.jpg'})
+        self.assertFalse(any('cover' in item for table in ('items', 'new_series') for item in world.state[table].values()))
+        world.fetched.clear()
+        world.run(AFTER)
+        asked = [url for url in world.fetched if url.startswith(dd.MANGADEX_SERIES + '?')]
+        self.assertEqual([dex_id(11) in url for url in asked], [False])
+        self.assertNotIn('cover', json.dumps(world.posts))
+
+    def test_tracked_series_keep_covers_after_their_entries_expire(self):
+        world, at = World(), BEFORE - timedelta(hours=1)
+        world.asura = asura_page(*((title, title.lower(), '6e0e08db', 5, at, {'comic_cover': f'https://cdn.asurascans.com/{title}.webp'}) for title in ('Kept', 'Dropped')))
+        world.dex_covers = {dex_id(77): 'art.jpg'}
+        data = snapshot('Kept', url=f'https://mangadex.org/title/{dex_id(77)}/kept')
+        world.run(BEFORE, data)
+        world.asura = asura_page(('Quiet', 'quiet', '6e0e08db', 9, datetime(2020, 1, 1, tzinfo=UTC), {}))
+        world.run(BEFORE + timedelta(days=5), data)
+        self.assertEqual(set(world.state['covers']), {'asura:kept', 'mangadex:kept'})
+
+    def test_missing_mangadex_covers_never_block_the_digest(self):
+        world = World()
+        world.dex = [mangadex((1, 11, {'en': 'Dex'}, [], '4', BEFORE - timedelta(hours=1)))]
+        world.dex_covers = None
+        world.feeds['thunder'] = [rss(thunder('A', 'a', 1, BEFORE))]
+        self.assertEqual(set(world.run(BEFORE)['errors']), {'mangadex_covers'})
+        world.run(AFTER)
+        self.assertIn('• A', world.text())
 
     def test_mangadex_failure_is_reported_without_blocking_others(self):
         for pages in (None, [b'{"result":"error"}'], [mangadex()]):

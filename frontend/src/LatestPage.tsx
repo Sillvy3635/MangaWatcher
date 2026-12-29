@@ -21,7 +21,7 @@ export function LatestPage({ manga, sources, search, onFollow }: { manga: Manga[
     <section aria-label="อัปเดตล่าสุดจากทุกเว็บไซต์">
       {error && <div role="alert" className="alert-error">โหลดอัปเดตล่าสุดไม่สำเร็จ: {error}</div>}
       {!feed && !error && <p className="section-note" role="status">กำลังโหลด...</p>}
-      {feed && <SeriesTable rows={rows} search={search} timeLabel="เวลาอัปเดต" when={when} onFollow={onFollow}
+      {feed && <SeriesTable rows={rows} covers={feed.covers} search={search} timeLabel="เวลาอัปเดต" when={when} onFollow={onFollow}
         heading={<strong>{rows.length.toLocaleString("th-TH")} เรื่อง</strong>}
         controls={<button type="button" className="icon-button" aria-label="รีเฟรช" title="รีเฟรช" disabled={loading} onClick={() => void load()}><RefreshCw size={15} className={loading ? "spin" : ""} /></button>}
         emptyTitle="ยังไม่มีอัปเดตที่เก็บได้" emptyDetail="ระบบตรวจฟีดตามรอบของ GitHub Actions ลองกลับมาดูอีกครั้งภายหลัง" />}

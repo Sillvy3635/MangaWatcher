@@ -40,6 +40,17 @@ function followedKeys(manga, sources) {
 // A Thunder post without a chapter is a site notice, not a series.
 const canFollow = (item) => /^[\w.~'-]+$/.test(item.slug) && (item.site !== "thunder" || !!item.chapter);
 
+/** Link to the series page of an entry, not to the chapter; a site notice keeps its own link. */
+export function seriesUrl(item) {
+  if (!canFollow(item)) return item.url;
+  if (item.site === "thunder") return `https://en-thunderscans.com/comics/${item.slug}/`;
+  if (item.site === "qi") return `https://qimanga.com/series/${item.slug}`;
+  if (item.site === "mgeko") return `https://www.mgeko.cc/manga/${item.slug}/`;
+  if (item.site === "mangadex") return `https://mangadex.org/title/${item.slug}`;
+  // Asura's changing code is only in the link, so cut the chapter part off.
+  return item.url.replace(/\/chapter\/[^/]*\/?$/, "");
+}
+
 /** Build a check for tracked series, by title/alias or by the series URL of its source. */
 function trackedMatcher(manga, sources) {
   const tracked = new Map(manga.filter((row) => row.tracked).map((row) => [row.id, row]));
@@ -58,7 +69,7 @@ const isNovel = (title) => /\[novel\]/i.test(title);
 export function listNewSeries(items, since, manga, sources) {
   const tracked = trackedMatcher(manga, sources), followed = followedKeys(manga, sources);
   return items.filter((item) => Date.parse(item.at) >= since)
-    .map((item) => ({ ...item, free: item.premium ? "" : item.chapter, paid: item.premium ? item.chapter : "", key: `${item.site}:${titleKey(item.title) || item.title}`, novel: isNovel(item.title), tracked: tracked(item),
+    .map((item) => ({ ...item, url: seriesUrl(item), free: item.premium ? "" : item.chapter, paid: item.premium ? item.chapter : "", key: `${item.site}:${titleKey(item.title) || item.title}`, novel: isNovel(item.title), tracked: tracked(item),
       canFollow: canFollow(item), following: followed.has(`${item.site}:${item.slug}`) }))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
@@ -96,7 +107,7 @@ export function groupDay(items, day, manga, sources) {
     });
     const free = members.filter((item) => item.chapter && !item.premium).map((item) => item.chapter);
     return {
-      key, site: newest.site, slug: newest.slug, title: newest.title, url: newest.url, at: newest.at,
+      key, site: newest.site, slug: newest.slug, title: newest.title, url: seriesUrl(newest), at: newest.at,
       free: chapterRanges(free),
       paid: chapterRanges(members.filter((item) => item.chapter && item.premium && !free.includes(item.chapter)).map((item) => item.chapter)),
       novel: isNovel(newest.title),

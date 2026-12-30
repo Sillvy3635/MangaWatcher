@@ -10,6 +10,7 @@ export type SeriesSort = "latest" | "tracked" | "title";
 
 export const SITES: Record<DailySite, string>;
 export function sourceKey(url: string): string;
+export function seriesUrl(item: Pick<DailyItem, "site" | "slug" | "chapter" | "url">): string;
 export function coverUrls(covers: Record<string, string> | undefined, sites: string[], names: string[]): string[];
 export function dayKey(value: string | number | Date): string;
 export function titleKey(value: string): string;

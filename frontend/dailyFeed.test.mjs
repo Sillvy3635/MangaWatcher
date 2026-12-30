@@ -91,3 +91,19 @@ test("covers prefer the row's own site, then the same title elsewhere", () => {
   assert.deepEqual(coverUrls(covers, [], ["Missing", "", "Other"]), ["q"]);
   assert.deepEqual(coverUrls(undefined, ["qi"], ["Solo"]), []);
 });
+
+test("rows link to the series page, not the chapter", () => {
+  const id = "5b925d86-4d0e-4e97-8d7b-ef1e545f3fc7";
+  const cases = [
+    [{ site: "thunder", slug: "a-b", url: "https://en-thunderscans.com/a-b-chapter-1" }, "https://en-thunderscans.com/comics/a-b/"],
+    [{ site: "thunder", slug: "notice", chapter: "", url: "https://en-thunderscans.com/notice" }, "https://en-thunderscans.com/notice"],
+    [{ site: "qi", slug: "a-b", url: "https://qimanga.com/series/a-b/chapter-1" }, "https://qimanga.com/series/a-b"],
+    [{ site: "mgeko", slug: "a-b", url: "https://www.mgeko.cc/reader/en/a-b-chapter-1-eng-li/" }, "https://www.mgeko.cc/manga/a-b/"],
+    [{ site: "asura", slug: "a-b", url: "https://asurascans.com/comics/a-b-c987e2a8/chapter/1" }, "https://asurascans.com/comics/a-b-c987e2a8"],
+    [{ site: "mangadex", slug: id, url: "https://mangadex.org/chapter/2b6a3bdb-841d-4219-b3cc-57aa68801ad3" }, `https://mangadex.org/title/${id}`],
+  ];
+  for (const [over, expected] of cases) {
+    assert.equal(groupDay([item(over)], "", [], [])[0].url, expected);
+    assert.equal(listNewSeries([item(over)], 0, [], [])[0].url, expected);
+  }
+});
